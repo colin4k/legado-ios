@@ -40,6 +40,7 @@ extension ReaderTextView {
         var hasher = Hasher()
         hasher.combine(usesDarkPaper)
         hasher.combine(highlights)
+        hasher.combine(aiHighlights)
         return hasher.finalize()
     }
 
@@ -60,6 +61,14 @@ extension ReaderTextView {
                 attributes[.underlineColor] = tint.withAlphaComponent(0.85)
             }
             rendered.addAttributes(attributes, range: range)
+        }
+        for span in aiHighlights where span.chapterIndex == chapter {
+            let range = inline.renderedRange(span.range, bodyStart: bodyStart)
+            guard range.length > 0, NSMaxRange(range) <= rendered.length else { continue }
+            rendered.addAttributes([
+                .foregroundColor: UIColor.systemBlue,
+                .backgroundColor: UIColor.systemBlue.withAlphaComponent(usesDarkPaper ? 0.26 : 0.13)
+            ], range: range)
         }
     }
 }

@@ -39,6 +39,14 @@ struct OtherSettingsView: View {
                 NavigationLink("导入阅读备份") { AndroidLibraryImportView() }
                 NavigationLink("整书离线") { OfflineBooksView() }
             }
+            Section("AI 阅读") {
+                NavigationLink {
+                    LLMSettingsView()
+                } label: {
+                    Label("大模型配置", systemImage: "sparkles")
+                }
+                .accessibilityIdentifier("settings.llm")
+            }
             Section {
                 Toggle("返回前台自动识别剪贴板口令", isOn: $autoDetectImportShibboleth)
             } header: { Text("阅读口令") } footer: {

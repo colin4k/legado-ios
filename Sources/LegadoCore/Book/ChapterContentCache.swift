@@ -311,6 +311,23 @@ public actor ChapterContentCache {
         }
     }
 
+    /// One-shot cache inspection used by the table-of-contents batch download UI.
+    public func isCached(bookURL: String, chapterURL: String, sourceID: String, configuration: String? = nil) -> Bool {
+        guard let entry = try? read(bookURL: bookURL, chapterURL: chapterURL, markUsed: false) else { return false }
+        return entry.isReadable(from: sourceID, configuration: configuration)
+    }
+
+    /// Returns the URLs from `chapterURLs` whose content is readable with the
+    /// current source configuration. Unlike availability observation, this
+    /// does not touch LRU timestamps.
+    public func cachedChapterURLs(bookURL: String, chapterURLs: [String], sourceID: String,
+                                  configuration: String? = nil) -> Set<String> {
+        Set(chapterURLs.filter { chapterURL in
+            guard let entry = try? read(bookURL: bookURL, chapterURL: chapterURL, markUsed: false) else { return false }
+            return entry.isReadable(from: sourceID, configuration: configuration)
+        })
+    }
+
     private func endObservation(url: URL, id: UUID) {
         observers[url]?[id] = nil
         if observers[url]?.isEmpty == true { observers[url] = nil }

@@ -50,7 +50,7 @@ struct ReaderView: View {
 
     @State private var activeSheet: ReaderSheet?
     private struct SelectionSheet: Identifiable {
-        enum Kind { case note, purify, quote, dictionary, search }
+        enum Kind { case note, purify, quote, dictionary, search, rewrite, continueWriting, customPrompt }
         let id: Kind
         let selection: ReaderTextSelection
     }
@@ -1214,6 +1214,23 @@ struct ReaderView: View {
         }
     }
 
+    private var visibleAIHighlights: [ReaderAIHighlightSpan] {
+        let inputs: [(index: Int, content: String)]
+        if pageAnimation == 3 {
+            inputs = model.visibleScrollChapters.map { ($0.id, $0.content) }
+        } else {
+            inputs = [(model.currentIndex, model.content)]
+        }
+        var result: [ReaderAIHighlightSpan] = []
+        for input in inputs where model.chapters.indices.contains(input.index) {
+            result.append(contentsOf: ReaderAIEditStore.shared.spans(
+                bookURL: book.bookUrl, chapterURL: model.chapters[input.index].url,
+                content: input.content, chapterIndex: input.index
+            ))
+        }
+        return result
+    }
+
     @ViewBuilder private var selectionDismissArea: some View {
         if textSelection != nil {
             Color.clear.contentShape(Rectangle()).onTapGesture { textSelection = nil }
@@ -1267,6 +1284,9 @@ struct ReaderView: View {
         case .purify: selectionSheet = .init(id: .purify, selection: selection)
         case .quote: selectionSheet = .init(id: .quote, selection: selection)
         case .search: selectionSheet = .init(id: .search, selection: selection)
+        case .rewrite: selectionSheet = .init(id: .rewrite, selection: selection)
+        case .continueWriting: selectionSheet = .init(id: .continueWriting, selection: selection)
+        case .customPrompt: selectionSheet = .init(id: .customPrompt, selection: selection)
         case .dictionary:
             if UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: selection.text) {
                 selectionSheet = .init(id: .dictionary, selection: selection)
@@ -1319,6 +1339,73 @@ struct ReaderView: View {
                         ToolbarItem(placement: .cancellationAction) { Button("关闭") { selectionSheet = nil } }
                     }
             }
+        case .rewrite:
+            aiTextSheet(.rewrite, selection: selection)
+        case .continueWriting:
+            aiTextSheet(.continueWriting, selection: selection)
+        case .customPrompt:
+            aiTextSheet(.custom, selection: selection)
+        }
+    }
+
+    @ViewBuilder private func aiTextSheet(_ action: LLMTextActionKind, selection: ReaderTextSelection) -> some View {
+        let context = aiPromptContext(for: selection)
+        ReaderAITextSheet(
+            selection: selection,
+            action: action,
+            chapterTitle: context.title,
+            contextBefore: context.before,
+            contextAfter: context.after
+        ) { generated, customPrompt in
+            await applyAIGeneratedText(generated, action: action, selection: selection, customPrompt: customPrompt)
+        }
+    }
+
+    private func aiPromptContext(for selection: ReaderTextSelection) -> (before: String, after: String, title: String) {
+        let content = model.contentForEditing(at: selection.chapterIndex) ?? model.content
+        let source = content as NSString
+        let start = max(0, min(selection.range.location, source.length))
+        let end = max(start, min(NSMaxRange(selection.range), source.length))
+        let beforeLength = min(start, 1_200)
+        let afterLength = min(source.length - end, 1_200)
+        let before = beforeLength > 0 ? source.substring(with: NSRange(location: start - beforeLength, length: beforeLength)) : ""
+        let after = afterLength > 0 ? source.substring(with: NSRange(location: end, length: afterLength)) : ""
+        let title = model.chapters.indices.contains(selection.chapterIndex) ? model.chapters[selection.chapterIndex].title : model.title
+        return (before, after, title)
+    }
+
+    @MainActor
+    private func applyAIGeneratedText(
+        _ generated: String,
+        action: LLMTextActionKind,
+        selection: ReaderTextSelection,
+        customPrompt: String?
+    ) async -> String? {
+        guard let content = model.contentForEditing(at: selection.chapterIndex) else {
+            return "当前章节暂时无法编辑，请重新打开本章后再试。"
+        }
+        guard let merged = LLMTextMerger.merge(
+            content: content, selectedRange: selection.range, action: action, generatedText: generated
+        ) else {
+            return "选中的文字已经变化，请重新选择后再试。"
+        }
+        do {
+            try await model.saveEditedContent(merged.content, chapterIndex: selection.chapterIndex)
+            if model.chapters.indices.contains(selection.chapterIndex) {
+                ReaderAIEditStore.shared.remember(
+                    bookURL: book.bookUrl,
+                    chapterURL: model.chapters[selection.chapterIndex].url,
+                    action: action.rawValue,
+                    prompt: customPrompt,
+                    generatedText: LLMTextMerger.normalizedOutput(generated)
+                )
+            }
+            stopSpeechForContentChange()
+            readerPosition = min(readerPosition, max(0, model.content.utf16.count - 1))
+            selectionNotice = action == .continueWriting ? "已补写并保存" : "已改写并保存"
+            return nil
+        } catch {
+            return error.localizedDescription
         }
     }
 
@@ -1475,6 +1562,7 @@ struct ReaderView: View {
             paperColor: palette.resolved.base.background, paperImage: palette.backgroundImage, adjacentChapterIndex: model.navigationIndex,
             chapterPreview: model.pageTurnPreview,
             highlights: visibleHighlights,
+            aiHighlights: visibleAIHighlights,
             selection: textSelection,
             onSelectionChange: updateSelection
         )
@@ -3685,7 +3773,10 @@ struct ReaderView: View {
         ReaderTableOfContents(
             directory: model.directory, hierarchy: model.epubHierarchy, currentIndex: model.currentIndex, bookTitle: book.name,
             bookURL: model.book.bookUrl, sourceID: model.onlineSourceID, configuration: model.chapterConfiguration,
-            cache: model.chapterCache, descending: $tocDescending, collapsed: $collapsedEPUBEntries
+            cache: model.chapterCache, descending: $tocDescending, collapsed: $collapsedEPUBEntries,
+            downloadContext: model.onlineSource.map {
+                ReaderChapterDownloadContext(book: book, source: $0, chapters: model.chapters)
+            }
         ) { index in
             if index != model.currentIndex { navigate(to: index) }
             showsTableOfContents = false

@@ -60,6 +60,7 @@ struct ReaderHighlightColors: View {
 
 enum ReaderSelectionAction {
     case color(BookmarkHighlightColor), delete, copy, note, purify, speak, search, dictionary, quote
+    case rewrite, continueWriting, customPrompt
 }
 
 struct ReaderSelectionToolbar: View {
@@ -91,6 +92,12 @@ struct ReaderSelectionToolbar: View {
                     action("查词", "book", .dictionary)
                     action("金句图", "photo", .quote)
                 }
+                ReadingTheme.separator.frame(height: 1).padding(.horizontal, 6)
+                HStack(spacing: 0) {
+                    action("改写", "wand.and.stars", .rewrite)
+                    action("补写", "plus.message", .continueWriting)
+                    action("自定义提示词", "text.bubble", .customPrompt)
+                }
             }
             .buttonStyle(.plain)
             .foregroundStyle(ReadingTheme.ink)
@@ -111,7 +118,7 @@ struct ReaderSelectionToolbar: View {
         let safe = proxy.safeAreaInsets
         let left = safe.leading + 8, top = safe.top + 6
         let right = proxy.size.width - safe.trailing - 8, bottom = proxy.size.height - safe.bottom - 6
-        let width = max(0, min(350, right - left)), height: CGFloat = 97
+        let width = max(0, min(350, right - left)), height: CGFloat = 142
         let x = max(left, min(right - width, anchor.midX - width / 2))
         // Leave space around the handle dots. A full-height selection has room between them.
         let above = anchor.minY - height - 18, below = anchor.maxY + 18

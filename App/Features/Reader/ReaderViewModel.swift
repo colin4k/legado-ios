@@ -434,6 +434,8 @@ final class ReaderViewModel: ObservableObject {
     private var upcomingRequests: [String: Task<CoordinatedChapterContent, Never>] = [:]
     private let settingsStore: ApplicationSettingsStore
     private var preloadCount = 0
+
+    var onlineSource: BookSource? { source }
     private var readingRules: [ReplaceRule] = []
     private var initialContentStamp: ChapterContentStamp?
     private struct ProcessedChapter: Sendable {
@@ -1137,6 +1139,40 @@ final class ReaderViewModel: ObservableObject {
                                          hasComments: commentsTarget(at: currentIndex) != nil,
                                          changes: changePreviews, original: currentOriginal)
         }
+    }
+
+    /// Displayed chapter text used as the source for a reader AI revision.
+    /// In paged mode this is the current chapter; in continuous mode the
+    /// selected fragment may belong to a neighbouring loaded chapter.
+    func contentForEditing(at chapterIndex: Int) -> String? {
+        if chapterIndex == currentIndex { return content }
+        return scrollChapters.first(where: { $0.id == chapterIndex })?.content
+    }
+
+    /// Saves an AI revision for a chapter visible in the reader. The cache
+    /// entry keeps `editedByReader = true`, so later openings load the merged
+    /// text directly without fetching the chapter again.
+    func saveEditedContent(_ value: String, chapterIndex: Int) async throws {
+        guard chapters.indices.contains(chapterIndex), source != nil, !isLoading else {
+            throw ChapterEditError.chapterChanged
+        }
+        if chapterIndex == currentIndex {
+            try await saveEditedContent(value, for: chapters[chapterIndex])
+            return
+        }
+        guard let slot = scrollChapters.firstIndex(where: { $0.id == chapterIndex }) else {
+            throw ChapterEditError.chapterChanged
+        }
+        let chapter = chapters[chapterIndex]
+        let originalTitle = scrollChapters[slot].original?.title ?? chapter.title
+        preparedChapters.removeValue(forKey: chapter)
+        try await contentCoordinator.saveEditedContent(book: book, chapter: chapter, title: originalTitle, content: value)
+        guard let updatedSlot = scrollChapters.firstIndex(where: { $0.id == chapterIndex }) else { return }
+        let input = ReaderChapterInput(.init(title: originalTitle, content: value), chapter: chapter)
+        let old = scrollChapters[updatedSlot]
+        scrollChapters[updatedSlot] = .init(id: chapterIndex, title: old.title, content: value,
+                                             error: nil, hasComments: old.hasComments,
+                                             changes: old.changes, original: input)
     }
 
     func nextSpeechContent(rules: [ReplaceRule]) async -> String? {

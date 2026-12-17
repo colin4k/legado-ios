@@ -39,7 +39,8 @@ struct ReaderScrollView: UIViewRepresentable {
         private weak var view: ReaderScrollCollectionView?
         var displayLink: CADisplayLink?
         private var lastTimestamp: CFTimeInterval = 0
-        private var styleKey: (shared: String, highlights: [Int: [ReaderHighlightSpan]])?
+        private var styleKey: (shared: String, highlights: [Int: [ReaderHighlightSpan]],
+                               aiHighlights: [Int: [ReaderAIHighlightSpan]])?
         private var viewportHeight: CGFloat = 0
         private var revision: Int?
         private var restored = false
@@ -131,9 +132,11 @@ struct ReaderScrollView: UIViewRepresentable {
             // Keep the other TextKit layouts alive during deceleration.
             let shared = config.scrollTypographyKey + "|\(config.media.revision)|\(view.bounds.width)|\(config.usesDarkPaper)"
             let highlights = Dictionary(grouping: config.highlights, by: \.chapterIndex)
+            let aiHighlights = Dictionary(grouping: config.aiHighlights, by: \.chapterIndex)
             let styleChanged = styleKey?.shared != shared
             let changedChapters = Set(parent.chapters.filter {
                 chapterLayouts[$0.id]?.chapter != $0 || styleKey?.highlights[$0.id] != highlights[$0.id]
+                    || styleKey?.aiHighlights[$0.id] != aiHighlights[$0.id]
             }.map(\.id))
             let contentChanged = styleChanged || viewportHeight != view.bounds.height || parent.chapters.count != chapterLayouts.count
                 || !changedChapters.isEmpty
@@ -165,7 +168,7 @@ struct ReaderScrollView: UIViewRepresentable {
                 let insertions = newIDs.indices.filter { !oldSet.contains(newIDs[$0]) }.map { IndexPath(item: $0, section: 0) }
                 if !deletions.isEmpty { requestedAhead = nil; requestedBehind = nil }
                 chapterLayouts = layouts
-                styleKey = (shared, highlights)
+                styleKey = (shared, highlights, aiHighlights)
                 viewportHeight = view.bounds.height
                 #if DEBUG
                 let wasDecelerating = view.isDecelerating

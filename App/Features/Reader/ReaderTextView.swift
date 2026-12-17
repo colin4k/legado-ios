@@ -213,6 +213,7 @@ struct ReaderTextView: UIViewRepresentable {
     var adjacentChapterIndex: (Int) -> Int? = { _ in nil }
     var chapterPreview: (Int) async -> ReaderScrollChapter? = { _ in nil }
     var highlights: [ReaderHighlightSpan] = []
+    var aiHighlights: [ReaderAIHighlightSpan] = []
     var selection: ReaderTextSelection?
     var onSelectionChange: (ReaderTextSelection?) -> Void = { _ in }
 

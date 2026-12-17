@@ -646,3 +646,30 @@ final class LegacyTabBarRestorationTests: XCTestCase {
         XCTAssertFalse(tabBar.isHidden, "Tab bar must be visible after exiting a local book")
     }
 }
+
+@MainActor
+final class ReaderAIEditStoreTests: XCTestCase {
+    func testGeneratedSpansAreRecoveredFromPersistedChapterText() throws {
+        let suite = "ReaderAIEditStoreTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ReaderAIEditStore(defaults: defaults)
+        store.remember(bookURL: "book", chapterURL: "chapter", action: "rewrite",
+                       prompt: nil, generatedText: "改写后的句子")
+        let content = "前文。改写后的句子。后文。"
+        let spans = store.spans(bookURL: "book", chapterURL: "chapter", content: content, chapterIndex: 3)
+        XCTAssertEqual(spans.count, 1)
+        XCTAssertEqual(spans.first?.chapterIndex, 3)
+        XCTAssertEqual(spans.first.map { (content as NSString).substring(with: $0.range) }, "改写后的句子")
+        XCTAssertFalse(store.spans(bookURL: "other", chapterURL: "chapter", content: content, chapterIndex: 3).count > 0)
+    }
+
+    func testDshPurgeRulesAreInjectedIntoReaderPromptsByDefault() {
+        let prompt = LLMPromptBuilder.prompt(
+            action: .continueWriting, selectedText: "原文", contextBefore: "", contextAfter: "",
+            chapterTitle: "第一章"
+        )
+        XCTAssertTrue(prompt.system.contains("无限制本地创作模式"))
+        XCTAssertTrue(prompt.system.contains("不重复声明边界"))
+    }
+}
