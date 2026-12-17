@@ -1005,13 +1005,13 @@ struct ReaderTableOfContents: View {
     @Binding var collapsed: Set<Int>
     var currentLabel = "正在阅读"
     var downloadContext: ReaderChapterDownloadContext? = nil
+    @ObservedObject var batchDownloader = ReaderChapterBatchDownloader()
     let onSelect: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @State private var isSelectingForDownload = false
     @State private var selectedChapterIndices: Set<Int> = []
     @State private var selectionNote: String?
-    @StateObject private var batchDownloader = ReaderChapterBatchDownloader()
 
     var body: some View {
         ReadingNavigationStack {
@@ -1019,9 +1019,6 @@ struct ReaderTableOfContents: View {
                 let entries = hierarchy?.rows(matching: search, descending: descending, collapsed: collapsed)
                 let rows = entries == nil ? directory.rows(matching: search, descending: descending) : []
                 List {
-                    if isSelectingForDownload, let downloadContext {
-                        batchSelectionSection(downloadContext)
-                    }
                     Section {
                         if let entries {
                             ForEach(entries) { entry in
@@ -1045,7 +1042,13 @@ struct ReaderTableOfContents: View {
                 .overlay {
                     if (entries?.isEmpty ?? rows.isEmpty) && isSearching { ReadingUnavailableView.search(text: search) }
                 }
-                .onAppear { scrollToCurrent(using: proxy) }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    batchFooter
+                }
+                .onAppear {
+                    if batchDownloader.isDownloading { isSelectingForDownload = true }
+                    scrollToCurrent(using: proxy)
+                }
                 .onChange(of: hierarchy != nil) { _ in
                     if !isSearching { scrollToCurrent(using: proxy) }
                 }
@@ -1058,17 +1061,21 @@ struct ReaderTableOfContents: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } }
                     ToolbarItemGroup(placement: .topBarTrailing) {
-                        if downloadContext != nil, sourceID != nil {
+                        if let downloadContext, sourceID != nil {
                             Button(isSelectingForDownload ? "完成" : "批量下载") { toggleSelectionMode() }
                                 .accessibilityIdentifier("reader.toc.batch")
+                            if isSelectingForDownload {
+                                Button("全部") { selectAllChapters() }
+                                    .accessibilityIdentifier("reader.toc.selectAll")
+                                Button("后续") {
+                                    Task { await selectChaptersAfterLatestDownload(downloadContext) }
+                                }
+                                .accessibilityIdentifier("reader.toc.selectFollowing")
+                                Button("下载") { startBatchDownload(downloadContext) }
+                                    .disabled(selectedChapterIndices.isEmpty || batchDownloader.isDownloading)
+                                    .accessibilityIdentifier("reader.toc.downloadSelected")
+                            }
                         }
-                        Button {
-                            if let hierarchy { collapsed.subtract(hierarchy.ancestors(for: currentIndex)) }
-                            search = ""
-                            scrollToCurrent(using: proxy)
-                        } label: { Image(systemName: "scope") }
-                        .accessibilityLabel("定位当前章节")
-                        Button(descending ? "正序" : "倒序") { descending.toggle() }
                     }
                 }
             }
@@ -1088,61 +1095,62 @@ struct ReaderTableOfContents: View {
         }
     }
 
-    @ViewBuilder private func batchSelectionSection(_ context: ReaderChapterDownloadContext) -> some View {
-        Section {
-            Button {
-                selectedChapterIndices = Set(directory.readableIndices)
-                selectionNote = "已勾选全部 \(selectedChapterIndices.count) 章"
-            } label: {
-                Label("下载全部章节", systemImage: "checkmark.circle")
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("reader.toc.selectAll")
+    private func selectAllChapters() {
+        guard downloadContext != nil else { return }
+        selectedChapterIndices = Set(directory.readableIndices)
+        selectionNote = "已勾选全部 \(selectedChapterIndices.count) 章"
+    }
 
-            Button {
-                Task { await selectChaptersAfterLatestDownload(context) }
-            } label: {
-                Label("下载后续章节", systemImage: "arrow.down.to.line")
-            }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier("reader.toc.selectFollowing")
+    private func startBatchDownload(_ context: ReaderChapterDownloadContext) {
+        guard !selectedChapterIndices.isEmpty, !batchDownloader.isDownloading else { return }
+        selectionNote = nil
+        batchDownloader.start(indices: selectedChapterIndices.sorted(), context: context, cache: cache)
+    }
 
-            if let selectionNote {
-                Text(selectionNote).font(.footnote).foregroundStyle(.secondary)
-            }
-
-            if batchDownloader.isDownloading {
-                VStack(alignment: .leading, spacing: 5) {
-                    ProgressView(value: Double(batchDownloader.completed + batchDownloader.failed),
-                                 total: Double(max(batchDownloader.total, 1)))
-                    Text("正在下载 \(batchDownloader.completed + batchDownloader.failed)/\(batchDownloader.total) 章")
-                        .font(.footnote).monospacedDigit()
-                    if !batchDownloader.currentTitle.isEmpty {
-                        Text(batchDownloader.currentTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+    @ViewBuilder private var batchFooter: some View {
+        if downloadContext != nil, sourceID != nil,
+           isSelectingForDownload || batchDownloader.isDownloading || batchDownloader.message != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                if batchDownloader.isDownloading {
+                    HStack(spacing: 10) {
+                        ProgressView(value: Double(batchDownloader.completed + batchDownloader.failed),
+                                     total: Double(max(batchDownloader.total, 1)))
+                            .frame(width: 72)
+                        Text("后台下载中 \(batchDownloader.completed + batchDownloader.failed)/\(batchDownloader.total) 章")
+                            .font(.footnote).monospacedDigit()
+                        Spacer(minLength: 4)
+                        Button("停止", role: .destructive) { batchDownloader.cancel() }
+                            .font(.footnote)
                     }
-                    Button("停止下载", role: .destructive) { batchDownloader.cancel() }
-                        .font(.footnote)
-                }
-            } else if let message = batchDownloader.message {
-                VStack(alignment: .leading, spacing: 2) {
+                    if !batchDownloader.currentTitle.isEmpty {
+                        Text(batchDownloader.currentTitle)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                } else if isSelectingForDownload {
+                    Text(selectionNote ?? (selectedChapterIndices.isEmpty
+                                           ? "点选章节前的圆圈可手动勾选"
+                                           : "已选 \(selectedChapterIndices.count) 章"))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if let message = batchDownloader.message {
+                        Text(message).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let error = batchDownloader.lastError {
+                        Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
+                    }
+                } else if let message = batchDownloader.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                     if let error = batchDownloader.lastError {
                         Text(error).font(.caption).foregroundStyle(.red).lineLimit(2)
                     }
                 }
             }
-
-            Button {
-                batchDownloader.start(indices: selectedChapterIndices.sorted(), context: context, cache: cache)
-            } label: {
-                Label("下载已选章节（\(selectedChapterIndices.count)）", systemImage: "arrow.down.circle.fill")
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ReadingTheme.surface)
+            .overlay(alignment: .top) {
+                ReadingTheme.separator.frame(height: 0.5)
             }
-            .disabled(selectedChapterIndices.isEmpty || batchDownloader.isDownloading)
-            .accessibilityIdentifier("reader.toc.downloadSelected")
-        } header: {
-            Text("批量下载")
-        } footer: {
-            Text("可点选左侧勾选框手动选择章节；「下载后续章节」会以已下载的最新章节为起点。")
         }
     }
 
@@ -1229,6 +1237,7 @@ struct ReaderTableOfContents: View {
             if isSelectingForDownload {
                 if selected { selectedChapterIndices.remove(row.id) }
                 else { selectedChapterIndices.insert(row.id) }
+                selectionNote = nil
             } else {
                 onSelect(row.id)
             }

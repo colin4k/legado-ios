@@ -16,6 +16,9 @@ struct ReaderView: View {
     @EnvironmentObject private var replaceRules: ReplaceRuleLibraryModel
     @EnvironmentObject private var activity: ReadingActivityModel
     @StateObject private var model: ReaderViewModel
+    // Kept as a stable reference without subscribing ReaderView itself to
+    // progress updates; only the table of contents observes changes.
+    @State private var batchDownloader = ReaderChapterBatchDownloader()
     private var onFinish: (@MainActor (ReaderViewModel) -> Void)?
     private var book: Book { model.book }
     private final class SourceSwitchRequest: Identifiable {
@@ -3773,7 +3776,8 @@ struct ReaderView: View {
             cache: model.chapterCache, descending: $tocDescending, collapsed: $collapsedEPUBEntries,
             downloadContext: model.onlineSource.map {
                 ReaderChapterDownloadContext(book: book, source: $0, chapters: model.chapters)
-            }
+            },
+            batchDownloader: batchDownloader
         ) { index in
             if index != model.currentIndex { navigate(to: index) }
             showsTableOfContents = false

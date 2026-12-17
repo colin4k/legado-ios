@@ -1173,7 +1173,7 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertFalse(currentRow.label.contains("本章"))
         XCTAssertLessThan(app.navigationBars["目录"].frame.minY, app.frame.height * 0.12)
         attachScreenshot(app)
-        app.buttons["倒序"].tap()
+        XCTAssertFalse(app.buttons["倒序"].exists)
         XCTAssertTrue(currentRow.isHittable)
         currentRow.tap()
         XCTAssertTrue(pageTwo.exists)

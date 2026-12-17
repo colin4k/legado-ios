@@ -415,9 +415,7 @@ final class RuleEditorUITests: XCTestCase {
         app.buttons["折叠正文篇"].tap()
         app.buttons["折叠上卷"].tap()
         XCTAssertFalse(second.exists)
-        app.buttons["定位当前章节"].tap()
-        XCTAssertTrue(second.waitForExistence(timeout: 5))
-        XCTAssertTrue(second.isHittable && second.isSelected)
+        XCTAssertFalse(app.buttons["定位当前章节"].exists)
     }
 
     private func exerciseLocalBookImport(fromFileManagement: Bool) throws {
