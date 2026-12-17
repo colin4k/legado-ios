@@ -72,3 +72,12 @@ jobs:
             ${{ runner.temp }}/screens/*.jpg
           if-no-files-found: ignore
           retention-days: 7
+      - name: Archive unsigned iPhone Duo IPA
+        run: bash scripts/package-iphone-duo.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-duo-unsigned
+          path: |
+            artifacts/*-iphone-duo-unsigned.ipa
+            artifacts/*-iphone-duo-unsigned.ipa.sha256
+          if-no-files-found: error

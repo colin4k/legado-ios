@@ -1299,7 +1299,7 @@ struct ReaderWindowLayout {
                 controls = page
             }
         } else {
-            controls = panel ?? window
+            controls = panel ?? (hingeActive && !divider.isNull && divider.width > 0 ? page : window)
         }
     }
 }
@@ -1316,6 +1316,8 @@ extension GeometryProxy {
            let division = reservedRegions(kind: .division, options: .includeInactive, layoutDirectionBehavior: .fixed).first {
             return (division.frame, division.isActive)
         }
+        #elseif LEGADO_REQUIRE_DUO
+        #error("iPhone Duo requires a Swift compiler and SDK with division region support")
         #endif
         return nil
     }

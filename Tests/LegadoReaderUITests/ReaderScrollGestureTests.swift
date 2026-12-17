@@ -698,6 +698,29 @@ final class ReaderScrollGestureTests: XCTestCase {
         XCTAssertEqual(choose.label, "选择字体文件")
     }
 
+    func testSystemFontPickerAppliesBuiltInFont() {
+        continueAfterFailure = false
+        let app = launchAppearance()
+        let system = app.buttons["选择系统字体"]
+        scrollToAppearanceElement(system, in: app)
+        system.tap()
+        XCTAssertTrue(app.navigationBars["系统字体"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["支持中文"].waitForExistence(timeout: 5))
+
+        let pingFang = app.buttons["PingFang SC"]
+        XCTAssertTrue(pingFang.waitForExistence(timeout: 5), app.debugDescription)
+        pingFang.tap()
+
+        XCTAssertTrue(app.navigationBars["阅读样式"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["PingFang SC"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["更换字体文件"].exists)
+
+        let reset = app.buttons["恢复默认字体"]
+        scrollToAppearanceElement(reset, in: app)
+        reset.tap()
+        XCTAssertTrue(app.buttons["选择字体文件"].waitForExistence(timeout: 5))
+    }
+
     func testBookmarkSelectionSurvivesLeavingAndReenteringReader() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -857,6 +880,23 @@ final class ReaderScrollGestureTests: XCTestCase {
             attachScreenshot(app)
             app.terminate()
         }
+    }
+
+    func testReaderMoreMenuReloadsCurrentChapter() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiDemo", "-uiDemoReader", "-uiReaderFailure", "-pageAnim", "0", "-themeMode", "0"]
+        app.launch()
+        XCTAssertTrue(app.buttons["reader.retryChapter"].waitForExistence(timeout: 20), app.debugDescription)
+        app.buttons["reader.failureMenu"].tap()
+        let more = app.buttons["更多"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 5), app.debugDescription)
+        more.tap()
+        let reload = app.buttons["重新获取本章"]
+        XCTAssertTrue(reload.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(reload.isEnabled)
+        reload.tap()
+        XCTAssertTrue(app.buttons["reader.retryChapter"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     func testPagedReadingReportsPageCountAndTurnsWithinTheSameChapter() throws {

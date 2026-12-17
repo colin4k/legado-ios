@@ -848,12 +848,14 @@ struct ReaderView: View {
                 topChrome: {
                     readerTopChrome
                         .frame(width: layout.controls.width)
-                        .offset(x: layout.controls.midX - proxy.size.width / 2)
+                        .offset(x: layout.controls.midX - proxy.size.width / 2,
+                                y: layout.reading.minY)
                 },
                 bottomChrome: {
                     readerBottomPanel(layout)
                         .frame(width: layout.controls.width)
-                        .offset(x: layout.controls.midX - proxy.size.width / 2)
+                        .offset(x: layout.controls.midX - proxy.size.width / 2,
+                                y: layout.controls.maxY - proxy.size.height)
                 }
             ))
         }
@@ -1759,6 +1761,14 @@ struct ReaderView: View {
             Button("搜索正文", systemImage: "magnifyingglass") {
                 showsReaderMenu = false
                 activeSheet = .search
+            }
+            if model.canEditContent {
+                Button("重新获取本章", systemImage: "arrow.clockwise") {
+                    showsReaderMenu = false
+                    refreshCurrentChapter()
+                }
+                .disabled(model.isLoading)
+                .accessibilityIdentifier("reader.reloadChapter")
             }
             if isLocalEPUB {
                 Button(EPUBReadingMode.original.title, systemImage: "book") {
@@ -2879,9 +2889,41 @@ struct ReaderView: View {
     private var styleTypographyCard: some View {
         ReaderStyleCard(
             title: "文字与字体",
-            detail: fontPath.isEmpty ? "系统默认" : URL(fileURLWithPath: fontPath).lastPathComponent,
+            detail: ReaderFontStore.displayName(for: fontPath),
             isEInk: isEInkChrome
         ) {
+            NavigationLink {
+                ReaderSystemFontPickerView(selectedPath: fontPath, isEInk: isEInkChrome) { selection in
+                    fontPath = selection
+                    fontRevision &+= 1
+                    fontError = nil
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    ReaderStyleIconBadge(systemName: "character", isEInk: isEInkChrome)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("使用系统字体")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text("手机内置或已安装的字体")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ReaderTactileButtonStyle())
+            .accessibilityLabel("选择系统字体")
+
+            ReaderStyleDivider(isEInk: isEInkChrome)
+
             Button {
                 presentFontPicker()
             } label: {
@@ -2924,7 +2966,7 @@ struct ReaderView: View {
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.primary)
                     Spacer(minLength: 8)
-                    Text(URL(fileURLWithPath: fontPath).lastPathComponent)
+                    Text(ReaderFontStore.displayName(for: fontPath))
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

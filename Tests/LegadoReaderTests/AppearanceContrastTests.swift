@@ -79,6 +79,32 @@ final class ReaderFontStoreTests: XCTestCase {
             XCTAssertFalse(font.fontName.isEmpty)
         }
     }
+
+    func testSystemFontSelectionResolvesAvailableFamily() throws {
+        let families = ReaderFontStore.systemFamilies
+        let chinese = try XCTUnwrap(families.first(where: \.supportsChinese))
+        XCTAssertFalse(chinese.name.isEmpty)
+        XCTAssertFalse(chinese.postScriptName.isEmpty)
+
+        let token = ReaderFontStore.systemFontToken(for: chinese.postScriptName)
+        XCTAssertEqual(ReaderFontStore.systemFontName(from: token), chinese.postScriptName)
+        XCTAssertEqual(ReaderFontStore.displayName(for: token), chinese.name)
+
+        let font = try XCTUnwrap(ReaderFontStore.font(at: token, size: 20, weight: 0))
+        XCTAssertEqual(font.fontName, chinese.postScriptName)
+        XCTAssertEqual(font.familyName, chinese.name)
+        XCTAssertNotNil(ReaderFontStore.font(at: token, size: 20, weight: 1))
+        XCTAssertNotNil(ReaderFontStore.font(at: token, size: 20, weight: 2))
+    }
+
+    func testSystemFontTokenValidationAndMissingFontFallback() {
+        XCTAssertNil(ReaderFontStore.systemFontName(from: "Reader-Test.ttf"))
+        XCTAssertNil(ReaderFontStore.systemFontName(from: ReaderFontStore.systemFontPrefix))
+        XCTAssertEqual(ReaderFontStore.displayName(for: ""), "系统默认")
+        XCTAssertEqual(ReaderFontStore.displayName(for: "Reader-Test.ttf"), "Reader-Test.ttf")
+        XCTAssertNil(ReaderFontStore.font(at: ReaderFontStore.systemFontToken(for: "NoSuchFont-Regular"),
+                                          size: 20, weight: 0))
+    }
 }
 
 @MainActor
