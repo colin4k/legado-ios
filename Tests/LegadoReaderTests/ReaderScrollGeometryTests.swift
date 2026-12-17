@@ -1932,6 +1932,17 @@ final class ReaderWindowLayoutTests: XCTestCase {
         XCTAssertEqual(horizontal.reading.height, size.height)
     }
 
+    func testFoldClippedByWindowEdgeKeepsToolbarsInVisibleArea() {
+        for y in [-10, 690] {
+            let fold = CGRect(x: 0, y: CGFloat(y), width: 720, height: 20)
+            let result = layout(720, 700, hinge: fold)
+            XCTAssertNil(result.lowerPanel)
+            XCTAssertEqual(result.controls, result.reading)
+            XCTAssertEqual(result.controls.height, 690)
+            XCTAssertEqual(result.controls.minY, y < 0 ? 10 : 0)
+        }
+    }
+
     func testHorizontalFoldSeparatesReadingAndControls() {
         let fold = CGRect(x: 0, y: 320, width: 720, height: 20)
         let result = layout(720, 700, hinge: fold, mode: .double)

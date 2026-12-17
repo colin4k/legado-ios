@@ -265,6 +265,15 @@ enum ReaderFontError: LocalizedError, Equatable {
 }
 
 enum ReaderFontStore {
+    static let systemFontPrefix = "system:"
+
+    struct SystemFontFamily: Identifiable, Hashable {
+        let name: String
+        let postScriptName: String
+        let supportsChinese: Bool
+        var id: String { name }
+    }
+
     static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Legado/fonts", isDirectory: true)
@@ -291,8 +300,71 @@ enum ReaderFontStore {
         return target.lastPathComponent
     }
 
+    /// System fonts are stored as a token rather than a file name so they can
+    /// never be confused with an imported font (and survive app updates that
+    /// change the sandbox path).
+    static func systemFontToken(for postScriptName: String) -> String {
+        systemFontPrefix + postScriptName
+    }
+
+    static func systemFontName(from path: String) -> String? {
+        guard path.hasPrefix(systemFontPrefix) else { return nil }
+        let name = String(path.dropFirst(systemFontPrefix.count))
+        return name.isEmpty ? nil : name
+    }
+
+    static func displayName(for path: String) -> String {
+        guard !path.isEmpty else { return "系统默认" }
+        if let name = systemFontName(from: path) {
+            return UIFont(name: name, size: 16)?.familyName ?? name
+        }
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    /// Font families available on this device: the built-in system fonts plus
+    /// any fonts the user installed. Faces that cannot display either Chinese
+    /// or Latin text (symbol/emoji-only fonts) are not useful for reading.
+    static let systemFamilies: [SystemFontFamily] = {
+        UIFont.familyNames.compactMap { family -> SystemFontFamily? in
+            let names = UIFont.fontNames(forFamilyName: family)
+            guard let postScriptName = representativeFontName(from: names),
+                  let font = UIFont(name: postScriptName, size: 17) else { return nil }
+            let chinese = hasGlyphs("汉字", in: font)
+            guard chinese || hasGlyphs("Aa", in: font) else { return nil }
+            return SystemFontFamily(name: family, postScriptName: postScriptName,
+                                    supportsChinese: chinese)
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }()
+
+    private static func representativeFontName(from names: [String]) -> String? {
+        let fonts = names.compactMap { name in UIFont(name: name, size: 17).map { (name, $0) } }
+        guard !fonts.isEmpty else { return names.first }
+        // Use a plain upright face for the preview. The reader's weight
+        // control applies bold/light traits on top of this base face.
+        if let regular = fonts.first(where: { $0.0.lowercased().contains("regular") }) {
+            return regular.0
+        }
+        let upright = fonts.filter {
+            let traits = $0.1.fontDescriptor.symbolicTraits
+            return !traits.contains(.traitBold) && !traits.contains(.traitItalic)
+        }
+        return upright.first?.0 ?? fonts.first?.0
+    }
+
+    private static func hasGlyphs(_ sample: String, in font: UIFont) -> Bool {
+        let characters = Array(sample.utf16)
+        var glyphs = [CGGlyph](repeating: 0, count: characters.count)
+        let font = CTFontCreateWithName(font.fontName as CFString, 17, nil)
+        return CTFontGetGlyphsForCharacters(font, characters, &glyphs, characters.count) && !glyphs.contains(0)
+    }
+
     static func font(at path: String, size: CGFloat, weight: Int) -> UIFont? {
         guard !path.isEmpty else { return nil }
+        if let name = systemFontName(from: path) {
+            guard let font = UIFont(name: name, size: size) else { return nil }
+            return styledFont(from: font, size: size, weight: weight)
+        }
         // Older versions saved the absolute sandbox path. Resolve managed fonts
         // against the current container, including after an app update or restore.
         let url = directory.appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent)
@@ -332,6 +404,98 @@ enum ReaderFontStore {
             return UIFont(descriptor: descriptor, size: size)
         }
         return base
+    }
+}
+
+struct ReaderSystemFontPickerView: View {
+    let selectedPath: String
+    let isEInk: Bool
+    let onSelect: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var filteredFamilies: [ReaderFontStore.SystemFontFamily] {
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return ReaderFontStore.systemFamilies }
+        return ReaderFontStore.systemFamilies.filter {
+            $0.name.localizedCaseInsensitiveContains(keyword) ||
+                $0.postScriptName.localizedCaseInsensitiveContains(keyword)
+        }
+    }
+
+    private var chineseFamilies: [ReaderFontStore.SystemFontFamily] {
+        filteredFamilies.filter(\.supportsChinese)
+    }
+
+    private var otherFamilies: [ReaderFontStore.SystemFontFamily] {
+        filteredFamilies.filter { !$0.supportsChinese }
+    }
+
+    var body: some View {
+        List {
+            if filteredFamilies.isEmpty {
+                Text("未找到匹配的字体")
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
+            } else {
+                if !chineseFamilies.isEmpty {
+                    Section {
+                        ForEach(chineseFamilies) { fontRow($0) }
+                    } header: {
+                        Text("支持中文")
+                    }
+                }
+                if !otherFamilies.isEmpty {
+                    Section {
+                        ForEach(otherFamilies) { fontRow($0) }
+                    } header: {
+                        Text("其他字体")
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .readingScrollContentBackgroundHidden()
+        .background(ReaderChromePalette.sheetBackground(isEInk: isEInk).ignoresSafeArea())
+        .navigationTitle("系统字体")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索系统字体")
+        .readerStyleNavigationBar(isEInk: isEInk)
+    }
+
+    private func fontRow(_ family: ReaderFontStore.SystemFontFamily) -> some View {
+        let token = ReaderFontStore.systemFontToken(for: family.postScriptName)
+        let selected = ReaderFontStore.systemFontName(from: selectedPath) == family.postScriptName
+        return Button {
+            onSelect(token)
+            dismiss()
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(family.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text(family.supportsChinese ? "同舟共济，阅读无界。" : "The quick brown fox 123")
+                        .font(.custom(family.postScriptName, size: 18))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(ReadingTheme.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(family.name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("reader.systemFont.\(family.postScriptName)")
     }
 }
 
