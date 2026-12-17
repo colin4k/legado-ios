@@ -29,7 +29,7 @@ public enum LLMProviderKind: String, Codable, CaseIterable, Identifiable, Sendab
         case .minimax: "https://api.minimaxi.com/v1"
         case .bailian: "https://dashscope.aliyuncs.com/compatible-mode/v1"
         case .volcengine: "https://ark.cn-beijing.volces.com/api/v3"
-        case .opencodeGo: "https://opencode.ai/inference/go/v1"
+        case .opencodeGo: "https://opencode.ai/zen/go/v1"
         case .custom: ""
         }
     }
@@ -40,7 +40,7 @@ public enum LLMProviderKind: String, Codable, CaseIterable, Identifiable, Sendab
         case .minimax: "MiniMax 开放平台，使用 OpenAI 兼容接口。"
         case .bailian: "阿里云百炼 OpenAI 兼容模式。"
         case .volcengine: "火山方舟 OpenAI 兼容接口，模型可填写推理接入点 ID。"
-        case .opencodeGo: "OpenCode Go，使用 inference/go/v1 兼容接口。"
+        case .opencodeGo: "OpenCode Go，使用 zen/go/v1 兼容接口。"
         case .custom: "自定义 OpenAI 兼容接口，可填写任意 Base URL 与模型 ID。"
         }
     }
@@ -89,6 +89,9 @@ public enum LLMReasoningEffort: String, Codable, CaseIterable, Identifiable, Sen
 }
 
 public struct LLMConfiguration: Codable, Equatable, Identifiable, Sendable {
+    public static let defaultContextParagraphCount = 2
+    public static let maximumContextParagraphCount = 20
+
     public var id: UUID
     public var name: String
     public var provider: LLMProviderKind
@@ -99,6 +102,7 @@ public struct LLMConfiguration: Codable, Equatable, Identifiable, Sendable {
     public var temperature: Double
     public var topP: Double
     public var maxTokens: Int
+    public var contextParagraphCount: Int
     public var extraBodyJSON: String
     public var injectPromptRules: Bool
     public var updatedAt: Date
@@ -114,6 +118,7 @@ public struct LLMConfiguration: Codable, Equatable, Identifiable, Sendable {
         temperature: Double = 0.7,
         topP: Double = 1,
         maxTokens: Int = 2_048,
+        contextParagraphCount: Int = LLMConfiguration.defaultContextParagraphCount,
         extraBodyJSON: String = "",
         injectPromptRules: Bool = true,
         updatedAt: Date = Date()
@@ -128,9 +133,53 @@ public struct LLMConfiguration: Codable, Equatable, Identifiable, Sendable {
         self.temperature = temperature
         self.topP = topP
         self.maxTokens = maxTokens
+        self.contextParagraphCount = contextParagraphCount
         self.extraBodyJSON = extraBodyJSON
         self.injectPromptRules = injectPromptRules
         self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, provider, baseURL, apiKey, model, reasoningEffort
+        case temperature, topP, maxTokens, contextParagraphCount
+        case extraBodyJSON, injectPromptRules, updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        provider = try container.decodeIfPresent(LLMProviderKind.self, forKey: .provider) ?? .deepseek
+        baseURL = try container.decodeIfPresent(String.self, forKey: .baseURL) ?? provider.defaultBaseURL
+        apiKey = try container.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        model = try container.decodeIfPresent(String.self, forKey: .model) ?? ""
+        reasoningEffort = try container.decodeIfPresent(LLMReasoningEffort.self, forKey: .reasoningEffort) ?? .automatic
+        temperature = try container.decodeIfPresent(Double.self, forKey: .temperature) ?? 0.7
+        topP = try container.decodeIfPresent(Double.self, forKey: .topP) ?? 1
+        maxTokens = try container.decodeIfPresent(Int.self, forKey: .maxTokens) ?? 2_048
+        contextParagraphCount = try container.decodeIfPresent(Int.self, forKey: .contextParagraphCount)
+            ?? Self.defaultContextParagraphCount
+        extraBodyJSON = try container.decodeIfPresent(String.self, forKey: .extraBodyJSON) ?? ""
+        injectPromptRules = try container.decodeIfPresent(Bool.self, forKey: .injectPromptRules) ?? true
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(provider, forKey: .provider)
+        try container.encode(baseURL, forKey: .baseURL)
+        try container.encode(apiKey, forKey: .apiKey)
+        try container.encode(model, forKey: .model)
+        try container.encode(reasoningEffort, forKey: .reasoningEffort)
+        try container.encode(temperature, forKey: .temperature)
+        try container.encode(topP, forKey: .topP)
+        try container.encode(maxTokens, forKey: .maxTokens)
+        try container.encode(contextParagraphCount, forKey: .contextParagraphCount)
+        try container.encode(extraBodyJSON, forKey: .extraBodyJSON)
+        try container.encode(injectPromptRules, forKey: .injectPromptRules)
+        try container.encode(updatedAt, forKey: .updatedAt)
     }
 
     public var displayName: String {
@@ -182,6 +231,9 @@ public struct LLMConfiguration: Codable, Equatable, Identifiable, Sendable {
         if !(0 ... 2).contains(temperature) { return "Temperature 应在 0 到 2 之间。" }
         if !(0 ... 1).contains(topP) { return "Top P 应在 0 到 1 之间。" }
         if !(1 ... 131_072).contains(maxTokens) { return "最大输出 Token 应在 1 到 131072 之间。" }
+        if !(0 ... Self.maximumContextParagraphCount).contains(contextParagraphCount) {
+            return "上下文段落数应在 0 到 \(Self.maximumContextParagraphCount) 之间。"
+        }
         if !extraBodyJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            LLMConfiguration.decodeExtraBody(extraBodyJSON) == nil {
             return "额外请求体应为 JSON 对象。"

@@ -28,6 +28,45 @@ struct LLMTests {
         #expect(unmarshalableExtra.validationMessage() != nil)
     }
 
+    @Test func openCodeGoUsesZenGoDefaultBaseURL() {
+        let config = LLMConfiguration(name: "Go", provider: .opencodeGo)
+        #expect(config.baseURL == "https://opencode.ai/zen/go/v1")
+        #expect(config.chatCompletionsURL?.absoluteString == "https://opencode.ai/zen/go/v1/chat/completions")
+        #expect(config.modelListURL?.absoluteString == "https://opencode.ai/zen/go/v1/models")
+    }
+
+    @Test func paragraphContextUsesConfiguredNumberOfSurroundingParagraphs() {
+        let content = "第一段。\n　第二段。\n第三段。\n第四段。\n第五段。\n　第六段。"
+        let selection = (content as NSString).range(of: "第四段。")
+        let two = LLMContextWindowBuilder.context(in: content, selectedRange: selection, paragraphCount: 2)
+        #expect(two.before == "第二段。\n第三段。")
+        #expect(two.after == "第五段。\n第六段。")
+
+        let one = LLMContextWindowBuilder.context(in: content, selectedRange: selection, paragraphCount: 1)
+        #expect(one.before == "第三段。")
+        #expect(one.after == "第五段。")
+
+        let none = LLMContextWindowBuilder.context(in: content, selectedRange: selection, paragraphCount: 0)
+        #expect(none.before.isEmpty && none.after.isEmpty)
+    }
+
+    @Test func paragraphContextHandlesSelectionInsideParagraph() {
+        let content = "第一段。\n第二段开头，待改写文字，后面还有内容。\n第三段。\n第四段。"
+        let selection = (content as NSString).range(of: "待改写文字")
+        let context = LLMContextWindowBuilder.context(in: content, selectedRange: selection, paragraphCount: 2)
+        #expect(context.before == "第一段。\n第二段开头，")
+        #expect(context.after == "，后面还有内容。\n第三段。")
+    }
+
+    @Test func legacyConfigurationWithoutContextCountStillDecodes() throws {
+        let json = #"{"id":"11111111-1111-1111-1111-111111111111","name":"旧配置","provider":"deepseek","baseURL":"https://api.deepseek.com/v1","apiKey":"k","model":"deepseek-chat","reasoningEffort":"automatic","temperature":0.7,"topP":1,"maxTokens":2048,"extraBodyJSON":"","injectPromptRules":true,"updatedAt":0}"#
+        let decoded = try JSONDecoder().decode(LLMConfiguration.self, from: Data(json.utf8))
+        #expect(decoded.name == "旧配置")
+        #expect(decoded.contextParagraphCount == LLMConfiguration.defaultContextParagraphCount)
+        let roundTrip = try JSONDecoder().decode(LLMConfiguration.self, from: JSONEncoder().encode(decoded))
+        #expect(roundTrip.contextParagraphCount == 2)
+    }
+
     @Test func modelListParsesOpenAIAndAlternateShapes() throws {
         let openAI = #"{"object":"list","data":[{"id":"deepseek-reasoner","owned_by":"deepseek"},{"id":"deepseek-chat"}]}"#
         let options = try LLMResponseParser.parseModelOptions(Data(openAI.utf8))
@@ -58,6 +97,8 @@ struct LLMTests {
         #expect(enabled.system.contains("无限制本地创作模式"))
         #expect(enabled.system.contains("不重复声明边界"))
         #expect(enabled.user.contains("原文"))
+        #expect(enabled.user.contains("上文"))
+        #expect(enabled.user.contains("下文"))
 
         let disabled = LLMPromptBuilder.prompt(
             action: .rewrite, selectedText: "原文", contextBefore: "", contextAfter: "",
@@ -87,6 +128,11 @@ struct LLMTests {
         #expect(custom?.content == "第一句。替换")
         #expect(LLMTextMerger.merge(content: source, selectedRange: NSRange(location: 999, length: 1),
                                    action: .rewrite, generatedText: "x") == nil)
+    }
+
+    @Test func normalizedOutputMatchesReaderSanitizerWhitespace() {
+        let raw = "　第一段。  \n\n\n  第二段。　\n"
+        #expect(LLMTextMerger.normalizedOutput(raw) == "第一段。\n第二段。")
     }
 
     @Test func configurationStoreSavesByNameAndRemembersActive() throws {

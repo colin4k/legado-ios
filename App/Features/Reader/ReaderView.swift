@@ -1363,15 +1363,13 @@ struct ReaderView: View {
 
     private func aiPromptContext(for selection: ReaderTextSelection) -> (before: String, after: String, title: String) {
         let content = model.contentForEditing(at: selection.chapterIndex) ?? model.content
-        let source = content as NSString
-        let start = max(0, min(selection.range.location, source.length))
-        let end = max(start, min(NSMaxRange(selection.range), source.length))
-        let beforeLength = min(start, 1_200)
-        let afterLength = min(source.length - end, 1_200)
-        let before = beforeLength > 0 ? source.substring(with: NSRange(location: start - beforeLength, length: beforeLength)) : ""
-        let after = afterLength > 0 ? source.substring(with: NSRange(location: end, length: afterLength)) : ""
+        let paragraphCount = LLMConfigurationStore.shared.activeConfiguration?.contextParagraphCount
+            ?? LLMConfiguration.defaultContextParagraphCount
+        let context = LLMContextWindowBuilder.context(
+            in: content, selectedRange: selection.range, paragraphCount: paragraphCount
+        )
         let title = model.chapters.indices.contains(selection.chapterIndex) ? model.chapters[selection.chapterIndex].title : model.title
-        return (before, after, title)
+        return (context.before, context.after, title)
     }
 
     @MainActor

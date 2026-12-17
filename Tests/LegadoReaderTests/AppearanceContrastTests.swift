@@ -672,4 +672,35 @@ final class ReaderAIEditStoreTests: XCTestCase {
         XCTAssertTrue(prompt.system.contains("无限制本地创作模式"))
         XCTAssertTrue(prompt.system.contains("不重复声明边界"))
     }
+
+    func testGeneratedSpansSurviveReloadWhitespaceNormalization() throws {
+        let suite = "ReaderAIEditStoreTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = ReaderAIEditStore(defaults: defaults)
+        store.remember(bookURL: "book", chapterURL: "chapter", action: "rewrite", prompt: nil,
+                       generatedText: "　改写第一段。  \n\n\n  改写第二段。　")
+        // This is the text shape after ContentSanitizer trims each line and
+        // removes blank lines when the cached chapter is reopened.
+        let reopened = "前文。\n改写第一段。\n改写第二段。\n后文。"
+        let spans = store.spans(bookURL: "book", chapterURL: "chapter", content: reopened, chapterIndex: 0)
+        XCTAssertEqual(spans.count, 1)
+        XCTAssertEqual((reopened as NSString).substring(with: try XCTUnwrap(spans.first).range),
+                       "改写第一段。\n改写第二段。")
+    }
+
+    func testLegacyStoredEditStillHighlightsWhenOnlyWhitespaceChanged() throws {
+        let suite = "ReaderAIEditStoreTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacy = [ReaderAIEdit(bookURL: "book", chapterURL: "chapter", action: "rewrite", prompt: nil,
+                                   generatedText: "第一段。\n\n  第二段。")]
+        defaults.set(try JSONEncoder().encode(legacy), forKey: ReaderAIEditStore.storageKey)
+        let store = ReaderAIEditStore(defaults: defaults)
+        let reopened = "前文。\n第一段。\n第二段。\n后文。"
+        let spans = store.spans(bookURL: "book", chapterURL: "chapter", content: reopened, chapterIndex: 2)
+        XCTAssertEqual(spans.count, 1)
+        XCTAssertEqual((reopened as NSString).substring(with: try XCTUnwrap(spans.first).range),
+                       "第一段。\n第二段。")
+    }
 }

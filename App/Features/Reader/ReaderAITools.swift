@@ -38,8 +38,9 @@ final class ReaderAIEditStore: @unchecked Sendable {
 
     @discardableResult
     func remember(bookURL: String, chapterURL: String, action: String, prompt: String?, generatedText: String) -> ReaderAIEdit {
+        let normalized = LLMTextMerger.normalizedOutput(generatedText)
         let edit = ReaderAIEdit(bookURL: bookURL, chapterURL: chapterURL, action: action,
-                                prompt: prompt, generatedText: generatedText)
+                                prompt: prompt, generatedText: normalized)
         lock.lock()
         var values = load()
         values.append(edit)
@@ -56,20 +57,83 @@ final class ReaderAIEditStore: @unchecked Sendable {
         guard !edits.isEmpty else { return [] }
         var spans: [ReaderAIHighlightSpan] = []
         for edit in edits {
-            let needle = edit.generatedText
+            let needle = LLMTextMerger.normalizedOutput(edit.generatedText)
             guard !needle.isEmpty else { continue }
-            let needleLength = (needle as NSString).length
-            var search = NSRange(location: 0, length: source.length)
-            while search.length >= needleLength {
-                let found = source.range(of: needle, options: [], range: search)
-                if found.location == NSNotFound { break }
-                spans.append(ReaderAIHighlightSpan(chapterIndex: chapterIndex, range: found))
-                let next = NSMaxRange(found)
-                if next >= source.length { break }
-                search = NSRange(location: next, length: source.length - next)
+            let exact = exactSpans(for: needle, in: source, chapterIndex: chapterIndex)
+            if !exact.isEmpty {
+                spans.append(contentsOf: exact)
+            } else {
+                // The reader sanitizer trims each line and removes blank lines
+                // when a cached chapter is reopened. Older stored edits may
+                // predate the matching normalization, so fall back to matching
+                // the same characters while ignoring whitespace differences.
+                spans.append(contentsOf: whitespaceInsensitiveSpans(for: needle, in: source, chapterIndex: chapterIndex))
             }
         }
         return spans
+    }
+
+    private func exactSpans(for needle: String, in source: NSString, chapterIndex: Int) -> [ReaderAIHighlightSpan] {
+        let needleLength = (needle as NSString).length
+        guard needleLength > 0 else { return [] }
+        var spans: [ReaderAIHighlightSpan] = []
+        var search = NSRange(location: 0, length: source.length)
+        while search.length >= needleLength {
+            let found = source.range(of: needle, options: [], range: search)
+            if found.location == NSNotFound { break }
+            spans.append(ReaderAIHighlightSpan(chapterIndex: chapterIndex, range: found))
+            let next = NSMaxRange(found)
+            if next >= source.length { break }
+            search = NSRange(location: next, length: source.length - next)
+        }
+        return spans
+    }
+
+    private func whitespaceInsensitiveSpans(for needle: String, in source: NSString, chapterIndex: Int) -> [ReaderAIHighlightSpan] {
+        var contentUnits: [unichar] = []
+        var positions: [Int] = []
+        for index in 0 ..< source.length {
+            let unit = source.character(at: index)
+            guard !Self.isWhitespace(unit) else { continue }
+            contentUnits.append(unit)
+            positions.append(index)
+        }
+        let needleSource = needle as NSString
+        var needleUnits: [unichar] = []
+        for index in 0 ..< needleSource.length {
+            let unit = needleSource.character(at: index)
+            if !Self.isWhitespace(unit) { needleUnits.append(unit) }
+        }
+        guard !needleUnits.isEmpty, contentUnits.count >= needleUnits.count else { return [] }
+        let compactContent = String(decoding: contentUnits, as: UTF16.self) as NSString
+        let compactNeedle = String(decoding: needleUnits, as: UTF16.self)
+        let needleLength = needleUnits.count
+        var spans: [ReaderAIHighlightSpan] = []
+        var search = NSRange(location: 0, length: compactContent.length)
+        while search.length >= needleLength {
+            let found = compactContent.range(of: compactNeedle, options: [], range: search)
+            if found.location == NSNotFound { break }
+            let start = positions[found.location]
+            let end = positions[NSMaxRange(found) - 1] + 1
+            spans.append(ReaderAIHighlightSpan(
+                chapterIndex: chapterIndex, range: NSRange(location: start, length: end - start)
+            ))
+            let next = NSMaxRange(found)
+            if next >= compactContent.length { break }
+            search = NSRange(location: next, length: compactContent.length - next)
+        }
+        return spans
+    }
+
+    private static func isWhitespace(_ unit: unichar) -> Bool {
+        switch unit {
+        case 0x09 ... 0x0D, 0x20, 0x85, 0xA0, 0x1680,
+             0x2000 ... 0x200A, 0x2028, 0x2029, 0x202F, 0x205F,
+             0x3000, 0xFEFF:
+            return true
+        default:
+            return false
+        }
     }
 
     private func load() -> [ReaderAIEdit] {
@@ -139,6 +203,8 @@ struct ReaderAITextSheet: View {
                             Text(configuration.displayName).font(.subheadline.weight(.semibold))
                             Text("\(configuration.model) · 思考强度：\(configuration.reasoningEffort.title)")
                                 .font(.footnote).foregroundStyle(.secondary)
+                            Text("上下文：所选文字前后各 \(configuration.contextParagraphCount) 段")
+                                .font(.caption).foregroundStyle(.secondary)
                             if configuration.injectPromptRules {
                                 Text("已启用提示词规则注入").font(.caption).foregroundStyle(.secondary)
                             }

@@ -213,6 +213,13 @@ private struct LLMConfigurationEditorView: View {
                             .keyboardType(.decimalPad)
                     }
                     Stepper("最大输出 Token：\(draft.maxTokens)", value: $draft.maxTokens, in: 256 ... 131_072, step: 256)
+                    Stepper(
+                        "上下文段落数（前后各 \(draft.contextParagraphCount) 段）",
+                        value: $draft.contextParagraphCount,
+                        in: 0 ... LLMConfiguration.maximumContextParagraphCount
+                    )
+                    Text("改写、补写和自定义提示词都会自动带入所选文字前后各指定数量的完整段落作为上下文；设为 0 则不附带上下文。")
+                        .font(.footnote).foregroundStyle(.secondary)
                     TextEditor(text: $draft.extraBodyJSON)
                         .font(.system(.footnote, design: .monospaced))
                         .frame(minHeight: 70)

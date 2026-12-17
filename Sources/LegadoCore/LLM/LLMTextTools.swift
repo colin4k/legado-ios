@@ -48,6 +48,58 @@ public enum LLMPromptInjection {
     }
 }
 
+public struct LLMContextWindow: Equatable, Sendable {
+    public let before: String
+    public let after: String
+
+    public init(before: String, after: String) {
+        self.before = before
+        self.after = after
+    }
+}
+
+/// Extracts complete newline-delimited paragraphs around a selected range.
+/// Offsets are UTF-16 offsets, matching `ReaderTextSelection.range` and
+/// `NSRange` replacements.
+public enum LLMContextWindowBuilder {
+    private static let trimCharacters = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn: "　"))
+
+    public static func context(
+        in content: String,
+        selectedRange: NSRange,
+        paragraphCount: Int
+    ) -> LLMContextWindow {
+        let count = max(0, paragraphCount)
+        let source = content as NSString
+        guard count > 0, source.length > 0,
+              selectedRange.location != NSNotFound else {
+            return LLMContextWindow(before: "", after: "")
+        }
+        let start = max(0, min(selectedRange.location, source.length))
+        let length = max(0, min(selectedRange.length, source.length - start))
+        let end = start + length
+        let beforeRaw = start > 0
+            ? source.substring(with: NSRange(location: 0, length: start))
+            : ""
+        let afterRaw = end < source.length
+            ? source.substring(with: NSRange(location: end, length: source.length - end))
+            : ""
+        let beforeParts = paragraphs(in: beforeRaw)
+        let afterParts = paragraphs(in: afterRaw)
+        return LLMContextWindow(
+            before: beforeParts.suffix(count).joined(separator: "\n"),
+            after: afterParts.prefix(count).joined(separator: "\n")
+        )
+    }
+
+    private static func paragraphs(in text: String) -> [String] {
+        text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: trimCharacters) }
+            .filter { !$0.isEmpty }
+    }
+}
+
 public enum LLMPromptBuilder {
     public static let baseSystemPrompt = """
     你是一名严谨的中文小说文字编辑，只处理用户提供的虚构小说文本。
@@ -79,37 +131,20 @@ public enum LLMPromptBuilder {
         case .custom:
             instruction = "请按用户的自定义要求处理下面选中的小说文字。只输出最终应放回正文的结果，不要解释。\n【自定义要求】\n\(customPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")"
         }
-        let before = suffix(contextBefore, limit: 1_200)
-        let after = prefix(contextAfter, limit: 1_200)
-        let user = """
-        \(instruction)
-
-        【章节】\(chapterTitle)
-        【上文（节选）】
-        \(before)
-        【选中的文字】
-        <<<
-        \(selectedText)
-        >>>
-        【下文（节选）】
-        \(after)
-        """
+        let before = contextBefore.trimmingCharacters(in: .whitespacesAndNewlines)
+        let after = contextAfter.trimmingCharacters(in: .whitespacesAndNewlines)
+        var parts = [
+            instruction,
+            "【章节】\(chapterTitle)"
+        ]
+        if !before.isEmpty { parts.append("【上文（节选）】\n\(before)") }
+        parts.append("【选中的文字】\n<<<\n\(selectedText)\n>>>")
+        if !after.isEmpty { parts.append("【下文（节选）】\n\(after)") }
+        let user = parts.joined(separator: "\n")
         return LLMPromptPackage(
             system: LLMPromptInjection.inject(into: baseSystemPrompt, enabled: injectionEnabled),
             user: user
         )
-    }
-
-    private static func prefix(_ value: String, limit: Int) -> String {
-        let source = value as NSString
-        guard source.length > limit else { return value }
-        return source.substring(with: NSRange(location: 0, length: limit))
-    }
-
-    private static func suffix(_ value: String, limit: Int) -> String {
-        let source = value as NSString
-        guard source.length > limit else { return value }
-        return source.substring(with: NSRange(location: source.length - limit, length: limit))
     }
 }
 
@@ -138,7 +173,14 @@ public enum LLMTextMerger {
             text = String(text.dropFirst(label.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             break
         }
-        return text
+        // Match the reader sanitizer: trim each line and drop blank lines.
+        // Otherwise a model reply containing blank lines would look different
+        // after the chapter is reopened from cache, and exact highlight
+        // recovery would fail.
+        return text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "　"))) }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
     }
 
     /// Rebuilds the chapter body: rewrite/custom replace the selected range,
