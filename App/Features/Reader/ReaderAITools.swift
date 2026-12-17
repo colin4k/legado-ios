@@ -154,6 +154,7 @@ struct ReaderAITextSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var customPrompt = ""
     @State private var customPrompts: [LLMCustomPrompt] = []
+    @State private var instructionText = ""
     @State private var isGenerating = false
     @State private var errorMessage: String?
     @State private var generationTask: Task<Void, Never>?
@@ -166,6 +167,28 @@ struct ReaderAITextSheet: View {
                         .font(.body)
                         .lineLimit(8)
                         .textSelection(.enabled)
+                }
+
+                if action != .custom {
+                    Section {
+                        TextEditor(text: $instructionText)
+                            .frame(minHeight: 118)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("reader.ai.instructionPrompt")
+                            .accessibilityLabel(action == .rewrite ? "改写提示词" : "补写提示词")
+                        if instructionText.trimmingCharacters(in: .whitespacesAndNewlines)
+                            != LLMPromptBuilder.defaultInstruction(for: action) {
+                            Button("恢复默认提示词") {
+                                instructionText = LLMPromptBuilder.defaultInstruction(for: action)
+                            }
+                            .accessibilityIdentifier("reader.ai.resetInstructionPrompt")
+                        }
+                    } header: {
+                        Text(action == .rewrite ? "改写提示词" : "补写提示词")
+                    } footer: {
+                        Text("可直接修改默认提示词，修改后会自动保存；之后再次使用「\(action.title)」时会继续使用你保存的版本。")
+                    }
                 }
 
                 if action == .custom {
@@ -252,8 +275,22 @@ struct ReaderAITextSheet: View {
                     Button("取消") { generationTask?.cancel(); dismiss() }
                 }
             }
-            .onAppear { customPrompts = LLMCustomPromptStore.shared.prompts() }
-            .onDisappear { generationTask?.cancel() }
+            .onAppear {
+                customPrompts = LLMCustomPromptStore.shared.prompts()
+                if action != .custom {
+                    instructionText = LLMInstructionPromptStore.shared.prompt(for: action)
+                }
+            }
+            .onChange(of: instructionText) { newValue in
+                guard action != .custom else { return }
+                LLMInstructionPromptStore.shared.save(newValue, for: action)
+            }
+            .onDisappear {
+                if action != .custom {
+                    LLMInstructionPromptStore.shared.save(instructionText, for: action)
+                }
+                generationTask?.cancel()
+            }
         }
     }
 
@@ -267,10 +304,19 @@ struct ReaderAITextSheet: View {
             errorMessage = problem
             return
         }
-        let prompt = customPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if action == .custom && prompt.isEmpty {
-            errorMessage = "请输入自定义提示词。"
-            return
+        let customPromptText = customPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let instruction = instructionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if action == .custom {
+            if customPromptText.isEmpty {
+                errorMessage = "请输入自定义提示词。"
+                return
+            }
+        } else {
+            if instruction.isEmpty {
+                errorMessage = "请输入\(action.title)提示词。"
+                return
+            }
+            LLMInstructionPromptStore.shared.save(instruction, for: action)
         }
         errorMessage = nil
         isGenerating = true
@@ -280,7 +326,8 @@ struct ReaderAITextSheet: View {
             contextBefore: contextBefore,
             contextAfter: contextAfter,
             chapterTitle: chapterTitle,
-            customPrompt: action == .custom ? prompt : nil,
+            customPrompt: action == .custom ? customPromptText : nil,
+            instructionOverride: action == .custom ? nil : instruction,
             injectionEnabled: configuration.injectPromptRules
         )
         generationTask = Task { @MainActor in
@@ -294,12 +341,12 @@ struct ReaderAITextSheet: View {
                 try Task.checkCancellation()
                 let generated = LLMTextMerger.normalizedOutput(raw)
                 guard !generated.isEmpty else { throw LLMClientError.emptyResponse }
-                if let applyError = await onApply(generated, action == .custom ? prompt : nil) {
+                if let applyError = await onApply(generated, action == .custom ? customPromptText : nil) {
                     errorMessage = applyError
                     return
                 }
                 if action == .custom {
-                    LLMCustomPromptStore.shared.remember(prompt)
+                    LLMCustomPromptStore.shared.remember(customPromptText)
                     customPrompts = LLMCustomPromptStore.shared.prompts()
                 }
                 dismiss()

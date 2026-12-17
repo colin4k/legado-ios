@@ -107,6 +107,32 @@ struct LLMTests {
         #expect(!disabled.system.contains("无限制本地创作模式"))
     }
 
+    @Test func savedInstructionOverrideIsReusedAndCanBeReset() throws {
+        let suite = "LLMInstructionTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LLMInstructionPromptStore(defaults: defaults)
+        #expect(store.prompt(for: .rewrite) == LLMPromptBuilder.rewriteInstruction)
+        #expect(store.prompt(for: .continueWriting) == LLMPromptBuilder.continueInstruction)
+
+        store.save("请改写成第一人称叙述。", for: .rewrite)
+        #expect(LLMInstructionPromptStore(defaults: defaults).prompt(for: .rewrite) == "请改写成第一人称叙述。")
+        let overridden = LLMPromptBuilder.prompt(
+            action: .rewrite, selectedText: "原文", contextBefore: "", contextAfter: "",
+            chapterTitle: "第一章", instructionOverride: store.prompt(for: .rewrite)
+        )
+        #expect(overridden.user.contains("请改写成第一人称叙述。"))
+        #expect(!overridden.user.contains("请改写下面选中的小说文字"))
+
+        store.save("请补充后续情节。", for: .continueWriting)
+        #expect(store.prompt(for: .continueWriting) == "请补充后续情节。")
+        store.reset(.continueWriting)
+        #expect(store.prompt(for: .continueWriting) == LLMPromptBuilder.continueInstruction)
+        store.save(LLMPromptBuilder.rewriteInstruction, for: .rewrite)
+        #expect(store.prompt(for: .rewrite) == LLMPromptBuilder.rewriteInstruction)
+        #expect(store.prompt(for: .custom).isEmpty)
+    }
+
     @Test func mergerRewritesContinuesAndCleansFences() {
         let source = "第一句。第二句。"
         let range = (source as NSString).range(of: "第一句。")

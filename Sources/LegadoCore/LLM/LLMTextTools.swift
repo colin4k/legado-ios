@@ -115,6 +115,14 @@ public enum LLMPromptBuilder {
     请紧接下面选中的小说文字补写后续内容。延续同一场景、叙事视角和文风，不要重复已选中的文字。只输出新增的正文。
     """
 
+    public static func defaultInstruction(for action: LLMTextActionKind) -> String {
+        switch action {
+        case .rewrite: rewriteInstruction
+        case .continueWriting: continueInstruction
+        case .custom: ""
+        }
+    }
+
     public static func prompt(
         action: LLMTextActionKind,
         selectedText: String,
@@ -122,12 +130,14 @@ public enum LLMPromptBuilder {
         contextAfter: String,
         chapterTitle: String,
         customPrompt: String? = nil,
+        instructionOverride: String? = nil,
         injectionEnabled: Bool = true
     ) -> LLMPromptPackage {
         let instruction: String
         switch action {
-        case .rewrite: instruction = rewriteInstruction
-        case .continueWriting: instruction = continueInstruction
+        case .rewrite, .continueWriting:
+            let override = instructionOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            instruction = override.isEmpty ? Self.defaultInstruction(for: action) : override
         case .custom:
             instruction = "请按用户的自定义要求处理下面选中的小说文字。只输出最终应放回正文的结果，不要解释。\n【自定义要求】\n\(customPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")"
         }
@@ -145,6 +155,52 @@ public enum LLMPromptBuilder {
             system: LLMPromptInjection.inject(into: baseSystemPrompt, enabled: injectionEnabled),
             user: user
         )
+    }
+}
+
+/// Stores user-edited instructions for the built-in rewrite and continue
+/// actions. Empty text and the built-in default are represented by removing
+/// the override, so future app versions can still deliver improved defaults.
+public final class LLMInstructionPromptStore: @unchecked Sendable {
+    public static let shared = LLMInstructionPromptStore()
+    private let defaults: UserDefaults
+    private let lock = NSLock()
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public func prompt(for action: LLMTextActionKind) -> String {
+        guard action != .custom else { return "" }
+        let fallback = LLMPromptBuilder.defaultInstruction(for: action)
+        lock.lock()
+        defer { lock.unlock() }
+        let saved = defaults.string(forKey: key(for: action))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return saved.isEmpty ? fallback : saved
+    }
+
+    public func save(_ text: String, for action: LLMTextActionKind) {
+        guard action != .custom else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.lock()
+        defer { lock.unlock() }
+        if trimmed.isEmpty || trimmed == LLMPromptBuilder.defaultInstruction(for: action) {
+            defaults.removeObject(forKey: key(for: action))
+        } else {
+            defaults.set(trimmed, forKey: key(for: action))
+        }
+    }
+
+    public func reset(_ action: LLMTextActionKind) {
+        guard action != .custom else { return }
+        lock.lock()
+        defaults.removeObject(forKey: key(for: action))
+        lock.unlock()
+    }
+
+    private func key(for action: LLMTextActionKind) -> String {
+        "legado.llm.instruction.\(action.rawValue).v1"
     }
 }
 
