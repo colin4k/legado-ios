@@ -17,6 +17,29 @@ public struct ChapterContentBlock: Equatable, Sendable, Identifiable {
 public struct ChapterImageParser: Sendable {
     public init() {}
 
+    /// Mixed prose-and-picture chapters stay in the normal text reader with
+    /// inline image attachments unless the source explicitly requests the
+    /// full-page comic layout. Source-type 2 remains a comic source.
+    public static func treatsMixedContentAsText(
+        blocks: [ChapterContentBlock],
+        inline: ChapterInlineMedia,
+        sourceType: Int,
+        imageStyle: String?
+    ) -> Bool {
+        guard sourceType != 2 else { return false }
+        let hasPictures = blocks.contains {
+            if case .image = $0.content { return true }
+            return false
+        }
+        let hasProse = blocks.contains {
+            if case .text = $0.content { return true }
+            return false
+        }
+        guard hasPictures, hasProse else { return false }
+        let style = imageStyle?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        return style != "FULL" || inline.items.contains(where: \.isCard)
+    }
+
     public func blocks(in content: String, baseURL: URL?, allowBareURLs: Bool = false) -> [ChapterContentBlock] {
         var blocks: [ChapterContentBlock] = []
         var cursor = content.startIndex

@@ -320,11 +320,16 @@ final class ReaderViewModel: ObservableObject {
         imageBlocks = ChapterImageParser().blocks(in: content,
             baseURL: currentChapter.flatMap { URL(string: $0.baseUrl.isEmpty ? $0.url : $0.baseUrl) },
             allowBareURLs: allowBareURLs)
-        let hasPictures = imageBlocks.contains { if case .image = $0.content { return true }; return false }
-        let hasProse = imageBlocks.contains { if case .text = $0.content { return true }; return false }
-        let mixedText = source?.bookSourceType != 2 && hasProse && hasPictures &&
-            (source?.ruleContent?.imageStyle?.uppercased() == "TEXT" || ChapterInlineMedia(content).items.contains(where: \.isCard))
-        hasImageContent = hasPictures && !mixedText
+        let mixedText = ChapterImageParser.treatsMixedContentAsText(
+            blocks: imageBlocks,
+            inline: ChapterInlineMedia(content),
+            sourceType: source?.bookSourceType ?? 0,
+            imageStyle: source?.ruleContent?.imageStyle
+        )
+        hasImageContent = imageBlocks.contains {
+            if case .image = $0.content { return true }
+            return false
+        } && !mixedText
     }
     @Published private(set) var diagnostics: [RuleDiagnostic] = []
     @Published private(set) var currentIndex: Int

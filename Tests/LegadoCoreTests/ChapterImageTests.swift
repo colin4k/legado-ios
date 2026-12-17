@@ -16,6 +16,27 @@ private actor ComicTransport: HTTPTransport {
 struct ChapterImageTests {
     let base = URL(string: "https://comic.invalid/chapter/1")!
 
+    @Test func mixedProseAndPicturesUseTextReaderUnlessFullComicIsExplicit() {
+        let mixed = "序言\n<img src='/pages/01.jpg'>\n后记"
+        let parser = ChapterImageParser()
+        let blocks = parser.blocks(in: mixed, baseURL: base)
+        let inline = ChapterInlineMedia(mixed, baseURL: base)
+        #expect(ChapterImageParser.treatsMixedContentAsText(
+            blocks: blocks, inline: inline, sourceType: 0, imageStyle: nil))
+        #expect(ChapterImageParser.treatsMixedContentAsText(
+            blocks: blocks, inline: inline, sourceType: 0, imageStyle: "TEXT"))
+        #expect(!ChapterImageParser.treatsMixedContentAsText(
+            blocks: blocks, inline: inline, sourceType: 0, imageStyle: "FULL"))
+        #expect(!ChapterImageParser.treatsMixedContentAsText(
+            blocks: blocks, inline: inline, sourceType: 2, imageStyle: "TEXT"))
+
+        let pureImages = "<img src='/pages/01.jpg'>\n<img src='/pages/02.jpg'>"
+        let pureBlocks = parser.blocks(in: pureImages, baseURL: base)
+        #expect(!ChapterImageParser.treatsMixedContentAsText(
+            blocks: pureBlocks, inline: ChapterInlineMedia(pureImages, baseURL: base),
+            sourceType: 0, imageStyle: nil))
+    }
+
     // Rule shapes from https://gist.github.com/cxfksword/486d85e7e0c1e28eb78ae0fbcfa55d1f.
     // The fixture contains only synthetic URLs and generated data.
     @Test(arguments: [

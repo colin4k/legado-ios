@@ -247,8 +247,12 @@ public actor OfflineEditions {
         let blocks = ChapterImageParser().blocks(in: body, baseURL: base,
             allowBareURLs: source.bookSourceType == 2 || source.ruleContent?.imageStyle?.uppercased() == "FULL")
         let inline = ChapterInlineMedia(body, baseURL: base)
-        let mixed = source.bookSourceType != 2 && blocks.contains { if case .text = $0.content { return true }; return false }
-            && (source.ruleContent?.imageStyle?.uppercased() == "TEXT" || inline.items.contains(where: \.isCard))
+        let mixed = ChapterImageParser.treatsMixedContentAsText(
+            blocks: blocks,
+            inline: inline,
+            sourceType: source.bookSourceType,
+            imageStyle: source.ruleContent?.imageStyle
+        )
         let requests = mixed ? inline.items.map(\.request) : blocks.compactMap { if case .image(let address) = $0.content { return address }; return nil }
         var seen = Set<String>()
         return requests.filter { !$0.lowercased().hasPrefix("data:") && seen.insert($0).inserted }
