@@ -215,12 +215,23 @@ public struct ChapterInlineMedia: Equatable, Sendable {
             let svg = address.lowercased().hasPrefix("data:image/svg+xml")
             for candidate in LegadoURLBuilder().splitOptions(address) where !candidate.options.isEmpty {
                 guard case .object(var options) = try? LegadoURLBuilder.decodeLenientJSON(candidate.options) else { continue }
-                textSized = options["style"]?.stringValue.uppercased() == "TEXT"
-                action = options.removeValue(forKey: "click")?.stringValue
-                if svg || textSized { action = action ?? options.removeValue(forKey: "js")?.stringValue }
-                options.removeValue(forKey: "style")
-                request = candidate.url
-                if !options.isEmpty { request += "," + JSONValue.object(options).stringValue }
+                var modified = false
+                if let style = options.removeValue(forKey: "style") {
+                    textSized = style.stringValue.uppercased() == "TEXT"
+                    modified = true
+                }
+                if let click = options.removeValue(forKey: "click") {
+                    action = click.stringValue
+                    modified = true
+                }
+                if svg || textSized, let js = options.removeValue(forKey: "js") {
+                    action = action ?? js.stringValue
+                    modified = true
+                }
+                if modified {
+                    request = candidate.url
+                    if !options.isEmpty { request += "," + JSONValue.object(options).stringValue }
+                }
                 break
             }
             guard ["https", "http", "data"].contains(request.prefix(while: { $0 != ":" }).lowercased()) else { continue }

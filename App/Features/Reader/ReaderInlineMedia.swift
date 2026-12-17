@@ -6,6 +6,7 @@ private struct ReaderMediaEntry {
     let body: String
     let inline: ChapterInlineMedia
     var images: [String: UIImage] = [:]
+    var imagesByLocation: [Int: UIImage] = [:]
 }
 
 @MainActor
@@ -20,6 +21,11 @@ final class ReaderMediaLibrary: ObservableObject {
 
     func presentation(activate: @escaping (Int, ChapterInlineMedia.Item) -> Void) -> ReaderMediaPresentation {
         ReaderMediaPresentation(chapters: chapters, revision: revision, action: activate)
+    }
+
+    func image(forChapter chapter: Int, item: ChapterInlineMedia.Item) -> UIImage? {
+        let entry = chapters[chapter]
+        return entry?.images[item.request] ?? entry?.imagesByLocation[item.range.location]
     }
 
     func prepare(_ visible: [ReaderScrollChapter], directory: [BookChapter], book: Book, source: BookSource) async {
@@ -64,8 +70,14 @@ final class ReaderMediaLibrary: ObservableObject {
                     entry.images[request] = image
                 }
             }
+            for item in entry.inline.items {
+                if let bitmap = entry.images[item.request] {
+                    entry.imagesByLocation[item.range.location] = bitmap
+                }
+            }
             guard !Task.isCancelled else { return }
-            if chapters[chapter.id]?.images.count != entry.images.count {
+            if chapters[chapter.id]?.images.count != entry.images.count
+                || chapters[chapter.id]?.imagesByLocation.count != entry.imagesByLocation.count {
                 chapters[chapter.id] = entry
                 revision &+= 1
             }
@@ -87,19 +99,26 @@ final class ReaderMediaLibrary: ObservableObject {
             func enqueueNext() {
                 guard !Task.isCancelled, let request = iterator.next() else { return }
                 group.addTask {
-                    do {
-                        let data = try await loader.load(request, source: source, book: book, chapter: chapter)
-                        try Task.checkCancellation()
-                        if let bitmap = decodeThumbnail(data: data, maxPixelSize: 1440) {
-                            return (request, bitmap, nil)
+                    for attempt in 0 ..< 2 {
+                        do {
+                            let data = try await loader.load(request, source: source, book: book, chapter: chapter)
+                            try Task.checkCancellation()
+                            if let bitmap = decodeThumbnail(data: data, maxPixelSize: 1440) {
+                                return (request, bitmap, nil)
+                            }
+                            if request.lowercased().hasPrefix("data:image/svg+xml") || data.prefix(512).contains(0x3c) {
+                                return (request, nil, data)
+                            }
+                            if let image = UIImage(data: data) {
+                                return (request, image, nil)
+                            }
+                            return (request, nil, nil)
+                        } catch {
+                            if Task.isCancelled || attempt == 1 { return (request, nil, nil) }
+                            try? await Task.sleep(nanoseconds: 250_000_000)
                         }
-                        if request.lowercased().hasPrefix("data:image/svg+xml") || data.prefix(512).contains(0x3c) {
-                            return (request, nil, data)
-                        }
-                        return (request, nil, nil)
-                    } catch {
-                        return (request, nil, nil)
                     }
+                    return (request, nil, nil)
                 }
             }
             for _ in 0..<min(maxConcurrency, requests.count) { enqueueNext() }
@@ -120,7 +139,8 @@ final class ReaderMediaLibrary: ObservableObject {
               let thumbnail = CGImageSourceCreateThumbnailAtIndex(image, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+                kCGImageSourceShouldCacheImmediately: true
               ] as CFDictionary) else { return nil }
         return UIImage(cgImage: thumbnail)
     }
@@ -142,23 +162,61 @@ struct ReaderMediaPresentation {
                 width: CGFloat, chapter: Int) -> NSAttributedString {
         let result = NSMutableAttributedString(string: text, attributes: attributes)
         let line = (attributes[.font] as? UIFont)?.lineHeight ?? 20
+        let source = text as NSString
+        let baseParagraphStyle = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
         for item in inline.items.reversed() {
-            let bitmap = chapters[chapter]?.images[item.request]
+            let entry = chapters[chapter]
+            let bitmap = entry?.images[item.request] ?? entry?.imagesByLocation[item.range.location]
+            let standalone = Self.isStandaloneImage(item, in: source)
             let attachment = NSTextAttachment()
             attachment.image = bitmap ?? UIImage(systemName: item.action == nil ? "photo" : "text.bubble")
             let size = bitmap?.size ?? CGSize(width: line, height: line)
-            let heightLimit = item.textSized || bitmap == nil ? line : min(max(width, line), 280)
+            let heightLimit: CGFloat
+            if item.textSized || bitmap == nil {
+                heightLimit = line
+            } else if standalone {
+                heightLimit = min(max(width, line), 320)
+            } else {
+                heightLimit = min(max(width, line), 280)
+            }
             let scale = min(max(width, line) / max(1, size.width), heightLimit / max(1, size.height))
             attachment.bounds.size = CGSize(width: size.width * scale, height: size.height * scale)
             let token = NSMutableAttributedString(attachment: attachment)
             token.addAttributes(attributes, range: NSRange(location: 0, length: 1))
-            if item.action != nil {
-                token.addAttribute(Self.hitKey, value: ReaderMediaHit(chapter: chapter, item: item),
-                                   range: NSRange(location: 0, length: 1))
-            }
+            token.addAttribute(Self.hitKey, value: ReaderMediaHit(chapter: chapter, item: item),
+                               range: NSRange(location: 0, length: 1))
             result.replaceCharacters(in: item.range, with: token)
+            if standalone {
+                let location = inline.displayedOffset(item.range.location)
+                let paragraph = (result.string as NSString).paragraphRange(
+                    for: NSRange(location: location, length: 1)
+                )
+                let style = (baseParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle)
+                    ?? NSMutableParagraphStyle()
+                style.alignment = .center
+                style.firstLineHeadIndent = 0
+                style.headIndent = 0
+                style.tailIndent = 0
+                result.addAttribute(.paragraphStyle, value: style, range: paragraph)
+            }
         }
         return result
+    }
+
+    private static let imageTrimCharacters = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn: "　"))
+
+    private static func isStandaloneImage(_ item: ChapterInlineMedia.Item, in source: NSString) -> Bool {
+        let lineRange = source.lineRange(for: item.range)
+        let beforeRange = NSRange(location: lineRange.location,
+                                  length: max(0, item.range.location - lineRange.location))
+        let afterStart = NSMaxRange(item.range)
+        let afterRange = NSRange(location: afterStart,
+                                 length: max(0, NSMaxRange(lineRange) - afterStart))
+        let before = beforeRange.length > 0 ? source.substring(with: beforeRange) : ""
+        let after = afterRange.length > 0 ? source.substring(with: afterRange) : ""
+        return before.trimmingCharacters(in: imageTrimCharacters).isEmpty
+            && after.trimmingCharacters(in: imageTrimCharacters).isEmpty
     }
 
     func activate(at point: CGPoint, manager: NSLayoutManager, container: NSTextContainer) -> Bool {
@@ -246,4 +304,187 @@ private final class ReaderVectorPreview: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { fail(error) }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail(ChapterImageError.emptyImage) }
     private func fail(_ error: Error) { finished?.resume(throwing: error); finished = nil }
+}
+
+struct ReaderImagePreviewItem: Identifiable {
+    let id = UUID()
+    let request: String
+    let chapter: BookChapter
+    let placeholder: UIImage?
+}
+
+struct ReaderImageViewer: View {
+    let preview: ReaderImagePreviewItem
+    let source: BookSource
+    let book: Book
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var image: UIImage?
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+
+    init(preview: ReaderImagePreviewItem, source: BookSource, book: Book) {
+        self.preview = preview
+        self.source = source
+        self.book = book
+        _image = State(initialValue: preview.placeholder)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let image {
+                ReaderZoomingImageView(image: image)
+                    .ignoresSafeArea()
+                    .accessibilityIdentifier("reader.imageViewer")
+            } else if isLoading {
+                ProgressView("正在加载原图…")
+                    .tint(.white)
+                    .foregroundStyle(.white)
+            } else {
+                VStack(spacing: 12) {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.largeTitle)
+                    Text(errorMessage ?? "图片加载失败")
+                        .font(.footnote)
+                        .multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.white)
+                .padding()
+            }
+
+            if image != nil, isLoading {
+                VStack {
+                    Spacer()
+                    ProgressView()
+                        .tint(.white)
+                        .padding(10)
+                        .background(.black.opacity(0.55), in: Circle())
+                        .padding(.bottom, 24)
+                        .accessibilityLabel("正在加载原图")
+                }
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.black.opacity(0.55), in: Circle())
+            }
+            .padding(.leading, 16)
+            .padding(.top, 8)
+            .accessibilityLabel("关闭图片")
+            .accessibilityIdentifier("reader.imageViewer.close")
+        }
+        .preferredColorScheme(.dark)
+        .task(id: preview.id) {
+            await loadOriginal()
+        }
+    }
+
+    @MainActor
+    private func loadOriginal() async {
+        do {
+            let data = try await ChapterImageLoader().load(
+                preview.request, source: source, book: book, chapter: preview.chapter
+            )
+            try Task.checkCancellation()
+            if let original = UIImage(data: data) {
+                image = original
+                errorMessage = nil
+            } else if image == nil {
+                errorMessage = "图片格式无法显示"
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            if image == nil { errorMessage = error.localizedDescription }
+        }
+        isLoading = false
+    }
+}
+
+private struct ReaderZoomingImageView: UIViewRepresentable {
+    let image: UIImage
+
+    func makeUIView(context: Context) -> ReaderImageScrollView {
+        let view = ReaderImageScrollView()
+        view.display(image)
+        return view
+    }
+
+    func updateUIView(_ view: ReaderImageScrollView, context: Context) {
+        view.display(image)
+    }
+}
+
+private final class ReaderImageScrollView: UIScrollView, UIScrollViewDelegate {
+    private let imageView = UIImageView()
+    private var imageSize: CGSize = .zero
+    private var needsInitialFit = true
+    private var lastBoundsSize: CGSize = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        delegate = self
+        backgroundColor = .black
+        bouncesZoom = true
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        imageView.contentMode = .scaleAspectFit
+        addSubview(imageView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func display(_ image: UIImage) {
+        guard imageView.image !== image else { return }
+        imageView.image = image
+        imageSize = image.size
+        imageView.frame = CGRect(origin: .zero, size: imageSize)
+        contentSize = imageSize
+        zoomScale = 1
+        needsInitialFit = true
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0,
+              imageSize.width > 0, imageSize.height > 0 else { return }
+        if lastBoundsSize != bounds.size {
+            lastBoundsSize = bounds.size
+            needsInitialFit = true
+        }
+        if needsInitialFit {
+            needsInitialFit = false
+            let fit = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+            let initial = min(1, fit)
+            minimumZoomScale = initial
+            maximumZoomScale = max(4, initial * 4)
+            setZoomScale(initial, animated: false)
+        }
+        centerImage()
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        imageView
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        centerImage()
+    }
+
+    private func centerImage() {
+        let width = imageSize.width * zoomScale
+        let height = imageSize.height * zoomScale
+        let horizontal = max((bounds.width - width) / 2, 0)
+        let vertical = max((bounds.height - height) / 2, 0)
+        contentInset = UIEdgeInsets(top: vertical, left: horizontal, bottom: vertical, right: horizontal)
+    }
 }

@@ -37,6 +37,20 @@ struct ChapterImageTests {
             sourceType: 0, imageStyle: nil))
     }
 
+    @Test func inlineRequestKeepsResolvedAddressAndOptions() {
+        let content = #"<img src="/pages/01.jpg,{'headers':{'Referer':'https://ref.invalid/page'}}">"#
+        let blocks = ChapterImageParser().blocks(in: content, baseURL: base)
+        guard let block = blocks.first, case .image(let blockRequest) = block.content else {
+            Issue.record("Missing image block"); return
+        }
+        let inline = ChapterInlineMedia(content, baseURL: base)
+        let item = inline.items.first
+        #expect(item?.request.hasPrefix("https://comic.invalid/pages/01.jpg") == true)
+        #expect(item?.request.contains("headers") == true)
+        #expect(blockRequest.contains("headers") == true)
+        #expect(item?.request == blockRequest)
+    }
+
     // Rule shapes from https://gist.github.com/cxfksword/486d85e7e0c1e28eb78ae0fbcfa55d1f.
     // The fixture contains only synthetic URLs and generated data.
     @Test(arguments: [

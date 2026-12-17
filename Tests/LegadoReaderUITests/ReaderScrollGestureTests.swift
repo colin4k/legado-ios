@@ -8,6 +8,79 @@ final class ReaderScrollGestureTests: XCTestCase {
         try await exerciseBackgroundSpeech(engine: "", byPage: false)
     }
 
+    func testInlineImageLoadsCenteredAndOpensFullScreenViewer() throws {
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 80)).pngData { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 120, height: 80))
+        }
+        let imageURL = "data:image/png;base64," + png.base64EncodedString()
+        let chapter = "第一段正文。\n<img src=\"\(imageURL)\">\n第二段正文，继续阅读。\n第三段正文。"
+        let app = launchShortChapterReader(chapter: chapter)
+        let body = app.textViews["reader.text"]
+        if app.buttons["设置"].exists {
+            body.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let hidden = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["设置"])
+            wait(for: [hidden], timeout: 3)
+        }
+
+        var redRect: CGRect?
+        for _ in 0..<60 {
+            if let screenshot = app.screenshot().image.cgImage,
+               let rect = redPixelBounds(in: screenshot) {
+                redRect = rect
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        let screenshot = try XCTUnwrap(app.screenshot().image.cgImage)
+        let rect = try XCTUnwrap(redRect, "Inline image was not drawn")
+        let screenWidth = CGFloat(screenshot.width)
+        let screenHeight = CGFloat(screenshot.height)
+        XCTAssertGreaterThan(rect.width, screenWidth * 0.35)
+        XCTAssertLessThanOrEqual(rect.width, screenWidth * 0.92)
+        XCTAssertEqual(rect.midX / screenWidth, 0.5, accuracy: 0.08)
+
+        let rawCenterY = rect.midY / screenHeight
+        // The fixture puts the image in the upper half. If the screenshot's
+        // pixel rows are flipped, reflect the point to keep the tap on it.
+        let centerY = rawCenterY < 0.5 ? rawCenterY : 1 - rawCenterY
+        app.coordinate(withNormalizedOffset: CGVector(dx: rect.midX / screenWidth, dy: centerY)).tap()
+        let close = app.buttons["关闭图片"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        attachScreenshot(app)
+        close.tap()
+        XCTAssertFalse(close.waitForExistence(timeout: 2))
+        XCTAssertTrue(app.textViews["reader.text"].waitForExistence(timeout: 5))
+    }
+
+    private func redPixelBounds(in image: CGImage) -> CGRect? {
+        let width = image.width
+        let height = image.height
+        var minX = width, maxX = 0, minY = height, maxY = 0, count = 0
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        for y in stride(from: 0, to: height, by: 8) {
+            for x in stride(from: 0, to: width, by: 8) {
+                let offset = (y * width + x) * 4
+                if bytes[offset] > 170, bytes[offset + 1] < 90, bytes[offset + 2] < 90 {
+                    minX = min(minX, x)
+                    maxX = max(maxX, x)
+                    minY = min(minY, y)
+                    maxY = max(maxY, y)
+                    count += 1
+                }
+            }
+        }
+        guard count > 20 else { return nil }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
     private func openCastSettings(_ app: XCUIApplication) -> XCUIElement {
         let settings = app.buttons["设置"]
         XCTAssertTrue(settings.waitForExistence(timeout: 5))

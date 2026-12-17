@@ -61,6 +61,7 @@ struct ReaderView: View {
     @State private var textSelection: ReaderTextSelection?
     @State private var selectionSheet: SelectionSheet?
     @State private var selectionNotice: String?
+    @State private var imagePreview: ReaderImagePreviewItem?
     @State private var pendingSheetTransition: PendingSheetTransition?
     @State private var showsTableOfContents = false
     @State private var readerSessionActive = false
@@ -392,6 +393,9 @@ struct ReaderView: View {
             }
             .sheet(item: $selectionSheet, content: selectionSheetContent)
             .fullScreenCover(isPresented: $showsTableOfContents) { tableOfContents }
+            .fullScreenCover(item: $imagePreview) { preview in
+                ReaderImageViewer(preview: preview, source: model.imageSource, book: book)
+            }
             .sheet(item: $chapterCommentsTarget) { target in
                 ReaderChapterCommentsView(target: target)
                     .id(target.id)
@@ -1439,22 +1443,33 @@ struct ReaderView: View {
     }
 
     private func activateCard(chapter index: Int, item: ChapterInlineMedia.Item) {
-        guard model.chapters.indices.contains(index), let action = item.action, cardAction == nil else { return }
-        let chapter = model.chapters[index], book = model.book, source = model.imageSource
-        cardAction = Task { @MainActor in
-            defer { cardAction = nil }
-            do {
-                let decoder = JSONDecoder()
-                func variables(_ raw: String?) -> [String: String] {
-                    raw.flatMap { try? decoder.decode([String: String].self, from: Data($0.utf8)) } ?? [:]
-                }
-                let scope = variables(book.variable).merging(variables(chapter.variable)) { _, value in value }
-                _ = try await interaction.evaluator.evaluateAsync(script: action, result: .string(item.request),
-                    executionContext: .init(variables: scope, baseURL: chapter.baseUrl.isEmpty ? chapter.url : chapter.baseUrl,
-                                            source: source, book: book, chapter: chapter))
-            } catch where !Task.isCancelled { interaction.message = error.localizedDescription }
-            catch {}
+        guard model.chapters.indices.contains(index) else { return }
+        let chapter = model.chapters[index]
+        if let action = item.action {
+            guard cardAction == nil else { return }
+            let book = model.book, source = model.imageSource
+            cardAction = Task { @MainActor in
+                defer { cardAction = nil }
+                do {
+                    let decoder = JSONDecoder()
+                    func variables(_ raw: String?) -> [String: String] {
+                        raw.flatMap { try? decoder.decode([String: String].self, from: Data($0.utf8)) } ?? [:]
+                    }
+                    let scope = variables(book.variable).merging(variables(chapter.variable)) { _, value in value }
+                    _ = try await interaction.evaluator.evaluateAsync(script: action, result: .string(item.request),
+                        executionContext: .init(variables: scope, baseURL: chapter.baseUrl.isEmpty ? chapter.url : chapter.baseUrl,
+                                                source: source, book: book, chapter: chapter))
+                } catch where !Task.isCancelled { interaction.message = error.localizedDescription }
+                catch {}
+            }
+            return
         }
+        guard imagePreview == nil else { return }
+        imagePreview = ReaderImagePreviewItem(
+            request: item.request,
+            chapter: chapter,
+            placeholder: inlineImages.image(forChapter: index, item: item)
+        )
     }
 
     private func readerTextConfiguration(spreadGap: CGFloat?, confinesTurn: Bool = false) -> ReaderTextView {

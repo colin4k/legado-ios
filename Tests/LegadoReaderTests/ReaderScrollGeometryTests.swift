@@ -1616,10 +1616,10 @@ final class ReaderInlineInteractionTests: XCTestCase {
         }
         let library = ReaderMediaLibrary(loader: .init(transport: Transport(png: png)))
         await library.prepare([.init(id: 0, title: chapter.title, content: body)], directory: [chapter], book: book, source: source)
-        var tapped: String?
+        var tapped: [String?] = []
         let display = library.presentation { index, item in
             XCTAssertEqual(index, 0)
-            tapped = item.action
+            tapped.append(item.action)
         }
         let doc = display.document(body, chapter: 0)
         let rich = display.render(body, inline: doc, attributes: [.font: UIFont.systemFont(ofSize: 18)],
@@ -1641,9 +1641,35 @@ final class ReaderInlineInteractionTests: XCTestCase {
             let glyph = manager.glyphIndexForCharacter(at: location)
             let frame = manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             XCTAssertEqual(display.activate(at: CGPoint(x: frame.midX, y: frame.midY), manager: manager, container: container),
-                           index == 0)
+                           true)
         }
-        XCTAssertEqual(tapped, "showDiscussion()")
+        XCTAssertEqual(tapped, ["showDiscussion()", nil])
+    }
+
+    func testStandaloneInlineImageCentersAndFitsWithinTextWidth() async throws {
+        let source = BookSource(bookSourceUrl: "https://media.invalid", bookSourceName: "图文")
+        let book = Book(bookUrl: "https://media.invalid/novel", name: "插画集", author: "", origin: source.id)
+        let chapter = BookChapter(url: book.bookUrl + "/2", title: "插图", bookUrl: book.bookUrl, index: 0)
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 60)).pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 30, height: 60))
+        }
+        let dataURL = "data:image/png;base64," + png.base64EncodedString()
+        let body = "开头\n<img src=\"\(dataURL)\">\n结尾"
+        let library = ReaderMediaLibrary()
+        await library.prepare([.init(id: 0, title: chapter.title, content: body)],
+                              directory: [chapter], book: book, source: source)
+        let display = library.presentation { _, _ in }
+        let doc = display.document(body, chapter: 0)
+        let rich = display.render(body, inline: doc, attributes: [.font: UIFont.systemFont(ofSize: 18)],
+                                  width: 300, chapter: 0)
+        let item = try XCTUnwrap(doc.items.first)
+        let location = doc.displayedOffset(item.range.location)
+        let style = try XCTUnwrap(rich.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(style.alignment, .center)
+        let attachment = try XCTUnwrap(rich.attribute(.attachment, at: location, effectiveRange: nil) as? NSTextAttachment)
+        XCTAssertLessThanOrEqual(attachment.bounds.width, 300.5)
+        XCTAssertLessThanOrEqual(attachment.bounds.height, 320.5)
     }
 }
 
