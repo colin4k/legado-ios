@@ -447,20 +447,30 @@ enum ReadingDocumentPickerPresenter {
                 deliver()
                 return
             }
-            if controller.isBeingDismissed {
-                if let coordinator = controller.transitionCoordinator {
-                    coordinator.animate(alongsideTransition: nil) { _ in
+            let dismissAndDeliver: @MainActor () -> Void = {
+                if controller.isBeingDismissed {
+                    if let coordinator = controller.transitionCoordinator {
+                        coordinator.animate(alongsideTransition: nil) { _ in
+                            Task { @MainActor in deliver() }
+                        }
+                    } else {
+                        DispatchQueue.main.async { deliver() }
+                    }
+                } else if controller.presentingViewController != nil {
+                    controller.dismiss(animated: true) {
                         Task { @MainActor in deliver() }
                     }
                 } else {
-                    DispatchQueue.main.async { deliver() }
+                    deliver()
                 }
-            } else if controller.presentingViewController != nil {
-                controller.dismiss(animated: true) {
-                    Task { @MainActor in deliver() }
-                }
+            }
+            // File provider extensions can call the delegate while their own
+            // dismissal transaction is still unwinding. Dismiss on the next
+            // runloop turn instead of re-entering UIKit from that callback.
+            if controller.presentingViewController != nil, !controller.isBeingDismissed {
+                DispatchQueue.main.async { dismissAndDeliver() }
             } else {
-                deliver()
+                dismissAndDeliver()
             }
         }
     }

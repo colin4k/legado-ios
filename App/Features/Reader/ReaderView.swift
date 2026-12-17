@@ -2977,41 +2977,9 @@ struct ReaderView: View {
     private var styleTypographyCard: some View {
         ReaderStyleCard(
             title: "文字与字体",
-            detail: ReaderFontStore.displayName(for: fontPath),
+            detail: fontPath.isEmpty ? "系统默认" : nil,
             isEInk: isEInkChrome
         ) {
-            NavigationLink {
-                ReaderSystemFontPickerView(selectedPath: fontPath, isEInk: isEInkChrome) { selection in
-                    fontPath = selection
-                    fontRevision &+= 1
-                    fontError = nil
-                }
-            } label: {
-                HStack(spacing: 12) {
-                    ReaderStyleIconBadge(systemName: "character", isEInk: isEInkChrome)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("使用系统字体")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(.primary)
-                        Text("手机内置或已安装的字体")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(ReaderTactileButtonStyle())
-            .accessibilityLabel("选择系统字体")
-
-            ReaderStyleDivider(isEInk: isEInkChrome)
-
             Button {
                 presentFontPicker()
             } label: {
@@ -3083,6 +3051,37 @@ struct ReaderView: View {
                 .buttonStyle(ReaderTactileButtonStyle())
                 .accessibilityLabel("恢复默认字体")
             }
+
+            ReaderStyleDivider(isEInk: isEInkChrome)
+            NavigationLink {
+                ReaderSystemFontPickerView(selectedPath: fontPath, isEInk: isEInkChrome) { selection in
+                    fontPath = selection
+                    fontRevision &+= 1
+                    fontError = nil
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    ReaderStyleIconBadge(systemName: "character", isEInk: isEInkChrome)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("使用系统字体")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text("手机内置或已安装的字体")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ReaderTactileButtonStyle())
+            .accessibilityLabel("选择系统字体")
 
             if let fontError {
                 ReaderStyleDivider(isEInk: isEInkChrome)
