@@ -17,7 +17,7 @@ public enum LegadoDatabaseError: Error, LocalizedError, Sendable {
 }
 
 public actor LegadoDatabase {
-    public static let schemaVersion: Int32 = 8
+    public static let schemaVersion: Int32 = 9
 
     // SQLite is opened with FULLMUTEX and every operational access remains
     // actor-isolated. `nonisolated(unsafe)` only permits closing the handle
@@ -360,6 +360,38 @@ public actor LegadoDatabase {
             sqlite3_bind_int64(statement, 1, value.time)
             try self.bind(data, to: statement, at: 2)
         }
+    }
+
+    public func loadKnowledgeClips() throws -> [KnowledgeClip] {
+        try load(
+            "SELECT payload FROM knowledge_clips ORDER BY created_at DESC, id",
+            as: KnowledgeClip.self
+        )
+    }
+
+    public func saveKnowledgeClip(_ clip: KnowledgeClip) throws {
+        let statement = try prepare("""
+            INSERT INTO knowledge_clips(id, created_at, payload) VALUES(?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                created_at = excluded.created_at,
+                payload = excluded.payload
+            """)
+        defer { sqlite3_finalize(statement) }
+        try bind(clip.id.uuidString, to: statement, at: 1)
+        sqlite3_bind_double(statement, 2, clip.createdAt.timeIntervalSince1970)
+        try bind(try encoder.encode(clip), to: statement, at: 3)
+        try stepDone(statement)
+    }
+
+    public func removeKnowledgeClip(id: UUID) throws {
+        let statement = try prepare("DELETE FROM knowledge_clips WHERE id = ?")
+        defer { sqlite3_finalize(statement) }
+        try bind(id.uuidString, to: statement, at: 1)
+        try stepDone(statement)
+    }
+
+    public func removeAllKnowledgeClips() throws {
+        try Self.execute(handle, "DELETE FROM knowledge_clips")
     }
 
     public func loadReadRecords() throws -> [ReadRecord] {
@@ -1326,6 +1358,25 @@ public actor LegadoDatabase {
             try execute(database, "BEGIN IMMEDIATE")
             do {
                 try execute(database, "CREATE TABLE IF NOT EXISTS library_documents(name TEXT PRIMARY KEY, payload BLOB NOT NULL); PRAGMA user_version = 8; COMMIT")
+            } catch {
+                try? execute(database, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 9 {
+            try execute(database, "BEGIN IMMEDIATE")
+            do {
+                try execute(database, """
+                    CREATE TABLE IF NOT EXISTS knowledge_clips(
+                        id TEXT PRIMARY KEY NOT NULL,
+                        created_at REAL NOT NULL,
+                        payload BLOB NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS knowledge_clips_created_at
+                        ON knowledge_clips(created_at DESC);
+                    PRAGMA user_version = 9;
+                    COMMIT;
+                    """)
             } catch {
                 try? execute(database, "ROLLBACK")
                 throw error

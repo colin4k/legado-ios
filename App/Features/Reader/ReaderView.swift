@@ -53,7 +53,11 @@ struct ReaderView: View {
 
     @State private var activeSheet: ReaderSheet?
     private struct SelectionSheet: Identifiable {
-        enum Kind { case note, purify, quote, dictionary, search, rewrite, continueWriting, customPrompt }
+        enum Kind {
+            case note, purify, quote, dictionary, search
+            case understand, analyze, challenge, translate
+            case rewrite, continueWriting, customPrompt
+        }
         let id: Kind
         let selection: ReaderTextSelection
     }
@@ -1294,6 +1298,12 @@ struct ReaderView: View {
         case .rewrite: selectionSheet = .init(id: .rewrite, selection: selection)
         case .continueWriting: selectionSheet = .init(id: .continueWriting, selection: selection)
         case .customPrompt: selectionSheet = .init(id: .customPrompt, selection: selection)
+        case .understand: selectionSheet = .init(id: .understand, selection: selection)
+        case .analyze: selectionSheet = .init(id: .analyze, selection: selection)
+        case .challenge: selectionSheet = .init(id: .challenge, selection: selection)
+        case .translate: selectionSheet = .init(id: .translate, selection: selection)
+        case .saveToKnowledge:
+            saveSelectionToKnowledge(selection)
         case .dictionary:
             if UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: selection.text) {
                 selectionSheet = .init(id: .dictionary, selection: selection)
@@ -1352,6 +1362,14 @@ struct ReaderView: View {
             aiTextSheet(.continueWriting, selection: selection)
         case .customPrompt:
             aiTextSheet(.custom, selection: selection)
+        case .understand:
+            aiTextSheet(.understand, selection: selection)
+        case .analyze:
+            aiTextSheet(.analyze, selection: selection)
+        case .challenge:
+            aiTextSheet(.challenge, selection: selection)
+        case .translate:
+            aiTextSheet(.translate, selection: selection)
         }
     }
 
@@ -1362,9 +1380,33 @@ struct ReaderView: View {
             action: action,
             chapterTitle: context.title,
             contextBefore: context.before,
-            contextAfter: context.after
+            contextAfter: context.after,
+            knowledgeSource: knowledgeSource(for: selection)
         ) { generated, customPrompt in
             await applyAIGeneratedText(generated, action: action, selection: selection, customPrompt: customPrompt)
+        }
+    }
+
+    private func knowledgeSource(for selection: ReaderTextSelection) -> KnowledgeSource {
+        let chapter = model.chapters.indices.contains(selection.chapterIndex)
+            ? model.chapters[selection.chapterIndex]
+            : nil
+        return KnowledgeSource(
+            bookTitle: book.name,
+            bookURL: book.bookUrl,
+            chapterTitle: chapter?.title ?? model.title,
+            chapterURL: chapter?.url ?? ""
+        )
+    }
+
+    private func saveSelectionToKnowledge(_ selection: ReaderTextSelection) {
+        let source = knowledgeSource(for: selection)
+        Task { @MainActor in
+            if let saveError = await KnowledgeBaseStore.shared.addSelection(selection.text, source: source) {
+                selectionNotice = "保存失败：\(saveError)"
+            } else {
+                selectionNotice = "已保存到知识库"
+            }
         }
     }
 
@@ -1407,7 +1449,16 @@ struct ReaderView: View {
             }
             stopSpeechForContentChange()
             readerPosition = min(readerPosition, max(0, model.content.utf16.count - 1))
-            selectionNotice = action == .continueWriting ? "已补写并保存" : "已改写并保存"
+            switch action {
+            case .continueWriting:
+                selectionNotice = "已补写并保存"
+            case .translate:
+                selectionNotice = "已替换选区并保存"
+            case .rewrite, .custom:
+                selectionNotice = "已写入正文并保存"
+            case .understand, .analyze, .challenge:
+                selectionNotice = "已完成处理"
+            }
             return nil
         } catch {
             return error.localizedDescription

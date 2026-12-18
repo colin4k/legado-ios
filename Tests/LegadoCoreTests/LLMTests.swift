@@ -161,6 +161,54 @@ struct LLMTests {
         #expect(LLMTextMerger.normalizedOutput(raw) == "第一段。\n第二段。")
     }
 
+    @Test func newPresetsUseDedicatedPromptsAndKeepAnalysisOutOfBody() {
+        let understanding = LLMPromptBuilder.prompt(
+            action: .understand,
+            selectedText: "草原上只有风。",
+            contextBefore: "他推开门。",
+            contextAfter: "远处传来马蹄声。",
+            chapterTitle: "第一章",
+            instructionOverride: "请解释这句话的象征意义。",
+            injectionEnabled: false
+        )
+        #expect(understanding.system == LLMPromptBuilder.analysisSystemPrompt)
+        #expect(understanding.user.contains("请解释这句话的象征意义。"))
+        #expect(understanding.user.contains("草原上只有风。"))
+        #expect(!understanding.system.contains("无限制本地创作模式"))
+
+        let translation = LLMPromptBuilder.prompt(
+            action: .translate,
+            selectedText: "Hello",
+            contextBefore: "",
+            contextAfter: "",
+            chapterTitle: "第一章",
+            injectionEnabled: false
+        )
+        #expect(translation.system == LLMPromptBuilder.translationSystemPrompt)
+        #expect(translation.user.contains(LLMPromptBuilder.translateInstruction))
+
+        #expect(!LLMTextActionKind.understand.appliesDirectlyToDocument)
+        #expect(!LLMTextActionKind.analyze.appliesDirectlyToDocument)
+        #expect(!LLMTextActionKind.challenge.appliesDirectlyToDocument)
+        #expect(!LLMTextActionKind.translate.appliesDirectlyToDocument)
+        #expect(LLMTextActionKind.rewrite.appliesDirectlyToDocument)
+
+        let source = "第一句。第二句。"
+        let range = (source as NSString).range(of: "第一句。")
+        #expect(LLMTextMerger.merge(content: source, selectedRange: range,
+                                    action: .understand, generatedText: "这是解释") == nil)
+        #expect(LLMTextMerger.merge(content: source, selectedRange: range,
+                                    action: .analyze, generatedText: "这是分析") == nil)
+        #expect(LLMTextMerger.merge(content: source, selectedRange: range,
+                                    action: .challenge, generatedText: "这是质疑") == nil)
+        #expect(LLMTextMerger.merge(content: source, selectedRange: range,
+                                    action: .translate, generatedText: "First sentence.")?.content
+                == "First sentence.第二句。")
+
+        let answer = "第一点。\n\n第二点。\n\n"
+        #expect(LLMTextMerger.normalizedAnswer(answer) == "第一点。\n\n第二点。")
+    }
+
     @Test func configurationStoreSavesByNameAndRemembersActive() throws {
         let suite = "LLMTests." + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))

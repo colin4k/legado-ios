@@ -193,6 +193,8 @@
 		F11000000000000000000003 /* BookSourceEditorDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = F21000000000000000000003 /* BookSourceEditorDocument.swift */; };
 		F11000000000000000000004 /* RuleImportInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = F21000000000000000000004 /* RuleImportInput.swift */; };
 		F144CB07FFBDE6112AF837D6 /* LLMSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30602A33BE04A8EB2DDB6895 /* LLMSettingsView.swift */; };
+		B15F00000000000000000001 /* KnowledgeLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15F00000000000000000002 /* KnowledgeLibraryView.swift */; };
+		B15F00000000000000000003 /* KnowledgeClip.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15F00000000000000000004 /* KnowledgeClip.swift */; };
 		F61000000000000000000001 /* ChapterResegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62000000000000000000001 /* ChapterResegmenter.swift */; };
 		F61000000000000000000002 /* RSSVariableStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62000000000000000000002 /* RSSVariableStore.swift */; };
 		F91000000000000000000001 /* RuleSubscriptionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F92000000000000000000001 /* RuleSubscriptionModel.swift */; };
@@ -222,6 +224,8 @@
 		2EFF676D52705EEAE5EF0764 /* LLMClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LLMClient.swift; sourceTree = "<group>"; };
 		3011055A3A98488DB4546484 /* MsEdgeTTS-SecMsGec.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; name = "MsEdgeTTS-SecMsGec.js"; path = "App/Resources/MsEdgeTTS-SecMsGec.js"; sourceTree = "<group>"; };
 		30602A33BE04A8EB2DDB6895 /* LLMSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LLMSettingsView.swift; sourceTree = "<group>"; };
+		B15F00000000000000000002 /* KnowledgeLibraryView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KnowledgeLibraryView.swift; sourceTree = "<group>"; };
+		B15F00000000000000000004 /* KnowledgeClip.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KnowledgeClip.swift; sourceTree = "<group>"; };
 		393900000000000000000002 /* HttpTTSImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HttpTTSImporter.swift; sourceTree = "<group>"; };
 		3B0934C0F9B51BE778994ECF /* OfflineEditions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineEditions.swift; sourceTree = "<group>"; };
 		62F62971CF3A0E67C5EC0F9D /* LibraryPassageSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPassageSearch.swift; sourceTree = "<group>"; };
@@ -465,6 +469,7 @@
 				A30000000000000000000006 /* Explore */,
 				A30000000000000000000007 /* Rules */,
 				A30000000000000000000008 /* Activity */,
+				B15F00000000000000000005 /* Knowledge */,
 				A30000000000000000000009 /* RSS */,
 				A3000000000000000000000A /* TTS */,
 				A20000000000000000000005 /* Info.plist */,
@@ -597,6 +602,14 @@
 			path = Features/TTS;
 			sourceTree = "<group>";
 		};
+		B15F00000000000000000005 /* Knowledge */ = {
+			isa = PBXGroup;
+			children = (
+				B15F00000000000000000002 /* KnowledgeLibraryView.swift */,
+			);
+			path = Features/Knowledge;
+			sourceTree = "<group>";
+		};
 		C30000000000000000000001 /* LegadoCore */ = {
 			isa = PBXGroup;
 			children = (
@@ -655,6 +668,7 @@
 				C2000000000000000000001B /* ReadingActivityRepository.swift */,
 				C2000000000000000000001D /* BookChapterRepository.swift */,
 				C20000000000000000000020 /* LegadoDatabase.swift */,
+				B15F00000000000000000004 /* KnowledgeClip.swift */,
 				743A66F692422ADC6EBFE2E9 /* LibrarySnapshot.swift */,
 				6678CF12858C0B7119623CBA /* LibraryBackupArchive.swift */,
 				C20000000000000000000023 /* ConfigurationRepositories.swift */,
@@ -1193,6 +1207,8 @@
 				F144CB07FFBDE6112AF837D6 /* LLMSettingsView.swift in Sources */,
 				E699F74372FCF91A7DF85509 /* ReaderAITools.swift in Sources */,
 				08280CA6FB9230BF8024BDD5 /* ReaderBatchDownload.swift in Sources */,
+				B15F00000000000000000001 /* KnowledgeLibraryView.swift in Sources */,
+				B15F00000000000000000003 /* KnowledgeClip.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -3,13 +3,30 @@ import Foundation
 public enum LLMTextActionKind: String, Codable, CaseIterable, Sendable {
     case rewrite
     case continueWriting
+    case understand
+    case analyze
+    case challenge
+    case translate
     case custom
 
     public var title: String {
         switch self {
         case .rewrite: "改写"
         case .continueWriting: "补写"
+        case .understand: "理解"
+        case .analyze: "分析"
+        case .challenge: "质疑"
+        case .translate: "翻译"
         case .custom: "自定义提示词"
+        }
+    }
+
+    /// 是否默认直接把生成结果放回正文。理解、分析、质疑只展示结果，
+    /// 翻译也先展示，由用户在结果面板里决定是否替换选区。
+    public var appliesDirectlyToDocument: Bool {
+        switch self {
+        case .rewrite, .continueWriting, .custom: true
+        case .understand, .analyze, .challenge, .translate: false
         }
     }
 }
@@ -107,6 +124,16 @@ public enum LLMPromptBuilder {
     除非用户另有要求，保持原文的人称、叙事视角、时态和文风，不要擅自改变人物关系与事实。
     """
 
+    public static let analysisSystemPrompt = """
+    你是一名严谨的文学阅读助手，只处理用户提供的虚构文本。
+    请直接回答用户的问题，用清晰的简体中文分点或分段说明；不要复述无关要求，也不要输出与任务无关的说明。
+    """
+
+    public static let translationSystemPrompt = """
+    你是一名专业译者，只处理用户提供的文本。请忠实、通顺地翻译，保持原文语气和段落层次。
+    只输出译文，不要复述原文，不要添加解释、标题或 Markdown 代码围栏。
+    """
+
     public static let rewriteInstruction = """
     请改写下面选中的小说文字。保留原意、人物和关键信息，优化用词、节奏和画面感，使表达更自然、更有文学性。只输出改写后的文字，不要复述原任务。
     """
@@ -115,10 +142,41 @@ public enum LLMPromptBuilder {
     请紧接下面选中的小说文字补写后续内容。延续同一场景、叙事视角和文风，不要重复已选中的文字。只输出新增的正文。
     """
 
+    public static let understandInstruction = """
+    请解释下面选中的文字：它的核心含义、关键概念、隐含信息，以及它在上下文中的作用。用清晰、简洁的中文阐述，必要时分点说明。
+    """
+
+    public static let analyzeInstruction = """
+    请分析下面选中的文字：核心观点、论据与表达手法、人物动机或情节作用，并指出值得注意的细节。必要时结合所给上下文，分点说明分析结果。
+    """
+
+    public static let challengeInstruction = """
+    请质疑下面选中的文字：找出逻辑漏洞、未经验证的假设、遗漏的证据或可能成立的相反解释，并说明理由。不要为了质疑而质疑，分点列出关键问题。
+    """
+
+    public static let translateInstruction = """
+    请将下面选中的文字翻译为简体中文；如果原文已经是中文，请翻译为英文。只输出译文，不要添加解释或标题。
+    """
+
+    public static func systemPrompt(for action: LLMTextActionKind) -> String {
+        switch action {
+        case .understand, .analyze, .challenge:
+            analysisSystemPrompt
+        case .translate:
+            translationSystemPrompt
+        case .rewrite, .continueWriting, .custom:
+            baseSystemPrompt
+        }
+    }
+
     public static func defaultInstruction(for action: LLMTextActionKind) -> String {
         switch action {
         case .rewrite: rewriteInstruction
         case .continueWriting: continueInstruction
+        case .understand: understandInstruction
+        case .analyze: analyzeInstruction
+        case .challenge: challengeInstruction
+        case .translate: translateInstruction
         case .custom: ""
         }
     }
@@ -135,7 +193,7 @@ public enum LLMPromptBuilder {
     ) -> LLMPromptPackage {
         let instruction: String
         switch action {
-        case .rewrite, .continueWriting:
+        case .rewrite, .continueWriting, .understand, .analyze, .challenge, .translate:
             let override = instructionOverride?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             instruction = override.isEmpty ? Self.defaultInstruction(for: action) : override
         case .custom:
@@ -152,14 +210,14 @@ public enum LLMPromptBuilder {
         if !after.isEmpty { parts.append("【下文（节选）】\n\(after)") }
         let user = parts.joined(separator: "\n")
         return LLMPromptPackage(
-            system: LLMPromptInjection.inject(into: baseSystemPrompt, enabled: injectionEnabled),
+            system: LLMPromptInjection.inject(into: systemPrompt(for: action), enabled: injectionEnabled),
             user: user
         )
     }
 }
 
-/// Stores user-edited instructions for the built-in rewrite and continue
-/// actions. Empty text and the built-in default are represented by removing
+/// Stores user-edited instructions for every built-in prompt action. Empty
+/// text and the built-in default are represented by removing
 /// the override, so future app versions can still deliver improved defaults.
 public final class LLMInstructionPromptStore: @unchecked Sendable {
     public static let shared = LLMInstructionPromptStore()
@@ -210,6 +268,14 @@ public struct LLMTextMergeOutput: Equatable, Sendable {
 }
 
 public enum LLMTextMerger {
+    /// 用于理解、分析等只展示给用户的回答，保留段落之间的空行和模型返回的层次。
+    public static func normalizedAnswer(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     public static func normalizedOutput(_ raw: String) -> String {
         var text = raw
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -255,7 +321,7 @@ public enum LLMTextMerger {
         guard !generated.isEmpty else { return nil }
         let length = (generated as NSString).length
         switch action {
-        case .rewrite, .custom:
+        case .rewrite, .custom, .translate:
             let updated = source.replacingCharacters(in: selectedRange, with: generated)
             return LLMTextMergeOutput(content: updated,
                                       insertedRange: NSRange(location: selectedRange.location, length: length))
@@ -264,6 +330,9 @@ public enum LLMTextMerger {
             let updated = source.replacingCharacters(in: NSRange(location: insertionPoint, length: 0), with: generated)
             return LLMTextMergeOutput(content: updated,
                                       insertedRange: NSRange(location: insertionPoint, length: length))
+        case .understand, .analyze, .challenge:
+            // 这些动作的输出只是分析结果，不应写回正文。
+            return nil
         }
     }
 }

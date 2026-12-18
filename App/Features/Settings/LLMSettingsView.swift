@@ -16,7 +16,7 @@ struct LLMSettingsView: View {
         List {
             Section {
                 if configurations.isEmpty {
-                    Text("还没有保存的大模型配置。新建配置后，就可以在阅读页选中文字进行改写或补写。")
+                    Text("还没有保存的大模型配置。新建配置后，就可以在阅读页选中文字进行改写、补写、理解、分析、质疑或翻译。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -53,7 +53,7 @@ struct LLMSettingsView: View {
             } header: {
                 Text("已保存的配置")
             } footer: {
-                Text("点选一行设为当前使用。阅读页的改写、补写和自定义提示词都会使用当前配置。API Key 只保存在本机。")
+                Text("点选一行设为当前使用。阅读页的改写、补写、理解、分析、质疑、翻译和自定义提示词都会使用当前配置。API Key 只保存在本机。")
             }
 
             Section {
@@ -218,7 +218,7 @@ private struct LLMConfigurationEditorView: View {
                         value: $draft.contextParagraphCount,
                         in: 0 ... LLMConfiguration.maximumContextParagraphCount
                     )
-                    Text("改写、补写和自定义提示词都会自动带入所选文字前后各指定数量的完整段落作为上下文；设为 0 则不附带上下文。")
+                    Text("所有阅读页 AI 动作都会自动带入所选文字前后各指定数量的完整段落作为上下文；设为 0 则不附带上下文。")
                         .font(.footnote).foregroundStyle(.secondary)
                     TextEditor(text: $draft.extraBodyJSON)
                         .font(.system(.footnote, design: .monospaced))

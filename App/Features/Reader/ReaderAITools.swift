@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct ReaderAIHighlightSpan: Hashable, Sendable {
     let chapterIndex: Int
@@ -149,6 +150,7 @@ struct ReaderAITextSheet: View {
     let chapterTitle: String
     let contextBefore: String
     let contextAfter: String
+    let knowledgeSource: KnowledgeSource
     let onApply: @MainActor (_ generated: String, _ customPrompt: String?) async -> String?
 
     @Environment(\.dismiss) private var dismiss
@@ -156,8 +158,14 @@ struct ReaderAITextSheet: View {
     @State private var customPrompts: [LLMCustomPrompt] = []
     @State private var instructionText = ""
     @State private var isGenerating = false
+    @State private var isApplying = false
     @State private var errorMessage: String?
     @State private var generationTask: Task<Void, Never>?
+    @State private var generatedResult: String?
+    @State private var savedResultToKnowledge = false
+    @State private var isSavingResult = false
+    @State private var saveResultToKnowledge = false
+    @State private var copiedResult = false
 
     var body: some View {
         ReadingNavigationStack {
@@ -176,7 +184,7 @@ struct ReaderAITextSheet: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .accessibilityIdentifier("reader.ai.instructionPrompt")
-                            .accessibilityLabel(action == .rewrite ? "改写提示词" : "补写提示词")
+                            .accessibilityLabel("\(action.title)提示词")
                         if instructionText.trimmingCharacters(in: .whitespacesAndNewlines)
                             != LLMPromptBuilder.defaultInstruction(for: action) {
                             Button("恢复默认提示词") {
@@ -185,7 +193,7 @@ struct ReaderAITextSheet: View {
                             .accessibilityIdentifier("reader.ai.resetInstructionPrompt")
                         }
                     } header: {
-                        Text(action == .rewrite ? "改写提示词" : "补写提示词")
+                        Text("\(action.title)提示词")
                     } footer: {
                         Text("可直接修改默认提示词，修改后会自动保存；之后再次使用「\(action.title)」时会继续使用你保存的版本。")
                     }
@@ -247,6 +255,59 @@ struct ReaderAITextSheet: View {
                     }
                 }
 
+                if let generatedResult {
+                    Section {
+                        Text(generatedResult)
+                            .font(.body)
+                            .lineSpacing(4)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("reader.ai.result")
+                        if action == .translate {
+                            Button {
+                                applyGeneratedResult()
+                            } label: {
+                                Label(
+                                    isApplying ? "正在替换…" : "替换选区",
+                                    systemImage: "arrow.triangle.2.circlepath"
+                                )
+                            }
+                            .disabled(isApplying || isGenerating || isSavingResult)
+                            .accessibilityIdentifier("reader.ai.replaceSelection")
+                        }
+                        Button {
+                            Task { await saveDisplayedResult() }
+                        } label: {
+                            Label(
+                                savedResultToKnowledge
+                                    ? "已存入知识库"
+                                    : (isSavingResult ? "正在保存…" : "保存到知识库"),
+                                systemImage: savedResultToKnowledge ? "checkmark.circle.fill" : "books.vertical"
+                            )
+                        }
+                        .disabled(savedResultToKnowledge || isApplying || isGenerating || isSavingResult)
+                        .accessibilityIdentifier("reader.ai.saveKnowledge")
+                        Button {
+                            UIPasteboard.general.string = generatedResult
+                            copiedResult = true
+                        } label: {
+                            Label(
+                                copiedResult ? "已复制结果" : "复制结果",
+                                systemImage: copiedResult ? "checkmark" : "doc.on.doc"
+                            )
+                        }
+                        .disabled(isApplying || isSavingResult)
+                        .accessibilityIdentifier("reader.ai.copyResult")
+                    } header: {
+                        Text("生成结果")
+                    } footer: {
+                        if action == .translate {
+                            Text("确认后可替换选中的原文；也可以保存到知识库或复制。")
+                        } else {
+                            Text("这些内容仅用于阅读参考，不会改动正文；可以保存到知识库或复制。")
+                        }
+                    }
+                }
+
                 Section {
                     if isGenerating {
                         HStack(spacing: 10) {
@@ -259,20 +320,30 @@ struct ReaderAITextSheet: View {
                         Button {
                             generate()
                         } label: {
-                            Label(action == .continueWriting ? "开始补写" : "开始生成", systemImage: "sparkles")
+                            Label(generateButtonTitle, systemImage: "sparkles")
                         }
                         .accessibilityIdentifier("reader.ai.generate")
+                        .disabled(isApplying || isSavingResult)
+                    }
+                    if action.appliesDirectlyToDocument, !isGenerating {
+                        Toggle("同时保存生成结果到知识库", isOn: $saveResultToKnowledge)
+                            .disabled(isApplying)
+                            .accessibilityIdentifier("reader.ai.saveGeneratedToKnowledge")
                     }
                 } footer: {
-                    Text("生成结果会直接融入当前正文并保存到本地缓存，之后重新打开这一章仍会显示，且文字会以蓝色高亮。")
+                    Text(generateFooter)
                 }
             }
             .navigationTitle(action.title)
             .navigationBarTitleDisplayMode(.inline)
-            .interactiveDismissDisabled(isGenerating)
+            .interactiveDismissDisabled(isGenerating || isApplying)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { generationTask?.cancel(); dismiss() }
+                    Button("取消") {
+                        generationTask?.cancel()
+                        dismiss()
+                    }
+                    .disabled(isApplying)
                 }
             }
             .onAppear {
@@ -339,22 +410,92 @@ struct ReaderAITextSheet: View {
                     userPrompt: package.user
                 )
                 try Task.checkCancellation()
-                let generated = LLMTextMerger.normalizedOutput(raw)
+                let generated = action.appliesDirectlyToDocument
+                    ? LLMTextMerger.normalizedOutput(raw)
+                    : LLMTextMerger.normalizedAnswer(raw)
                 guard !generated.isEmpty else { throw LLMClientError.emptyResponse }
-                if let applyError = await onApply(generated, action == .custom ? customPromptText : nil) {
-                    errorMessage = applyError
-                    return
+                if action.appliesDirectlyToDocument {
+                    if let applyError = await onApply(generated, action == .custom ? customPromptText : nil) {
+                        errorMessage = applyError
+                        return
+                    }
+                    if action == .custom {
+                        LLMCustomPromptStore.shared.remember(customPromptText)
+                        customPrompts = LLMCustomPromptStore.shared.prompts()
+                    }
+                    if saveResultToKnowledge, let saveError = await saveResult(generated) {
+                        errorMessage = "正文已更新，但存入知识库失败：\(saveError)"
+                        return
+                    }
+                    dismiss()
+                } else {
+                    generatedResult = generated
+                    savedResultToKnowledge = false
+                    copiedResult = false
                 }
-                if action == .custom {
-                    LLMCustomPromptStore.shared.remember(customPromptText)
-                    customPrompts = LLMCustomPromptStore.shared.prompts()
-                }
-                dismiss()
             } catch is CancellationError {
                 errorMessage = "已停止生成。"
             } catch {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+
+    private var generateButtonTitle: String {
+        if generatedResult != nil { return "重新生成" }
+        switch action {
+        case .rewrite: return "开始改写"
+        case .continueWriting: return "开始补写"
+        case .understand: return "开始理解"
+        case .analyze: return "开始分析"
+        case .challenge: return "开始质疑"
+        case .translate: return "开始翻译"
+        case .custom: return "开始生成"
+        }
+    }
+
+    private var generateFooter: String {
+        if action.appliesDirectlyToDocument {
+            return "生成结果会直接融入当前正文并保存到本地缓存，之后重新打开这一章仍会显示，且文字会以蓝色高亮。"
+        }
+        return "生成结果先显示在此面板，不会改动正文；可以复制、保存到知识库，翻译结果可手动替换选区。"
+    }
+
+    private func applyGeneratedResult() {
+        guard action == .translate, let generatedResult, !isApplying else { return }
+        isApplying = true
+        errorMessage = nil
+        Task { @MainActor in
+            defer { isApplying = false }
+            if let applyError = await onApply(generatedResult, nil) {
+                errorMessage = applyError
+                return
+            }
+            dismiss()
+        }
+    }
+
+    private func saveDisplayedResult() async {
+        guard let generatedResult, !savedResultToKnowledge, !isSavingResult else { return }
+        isSavingResult = true
+        defer { isSavingResult = false }
+        if let saveError = await saveResult(generatedResult) {
+            errorMessage = saveError
+        } else {
+            savedResultToKnowledge = true
+        }
+    }
+
+    private func saveResult(_ generated: String) async -> String? {
+        let prompt = action == .custom
+            ? customPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
+        return await KnowledgeBaseStore.shared.addAIResult(
+            generated,
+            sourceText: selection.text,
+            action: action,
+            prompt: prompt,
+            source: knowledgeSource
+        )
     }
 }

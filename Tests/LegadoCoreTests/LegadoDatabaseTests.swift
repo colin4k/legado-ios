@@ -3,6 +3,53 @@ import Testing
 @testable import LegadoCore
 
 struct LegadoDatabaseTests {
+    @Test func knowledgeClipsPersistSearchUpdateAndDelete() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let database = try LegadoDatabase(url: directory.appendingPathComponent("knowledge.sqlite3"))
+
+        let older = KnowledgeClip(
+            content: "风从草原上吹过。",
+            kind: .selection,
+            bookTitle: "草原",
+            chapterTitle: "第一章",
+            createdAt: Date(timeIntervalSince1970: 100)
+        )
+        let newer = KnowledgeClip(
+            content: "This is a translation.",
+            sourceText: "译文原文",
+            kind: .aiResult,
+            action: LLMTextActionKind.translate.rawValue,
+            bookTitle: "草原",
+            chapterTitle: "第二章",
+            createdAt: Date(timeIntervalSince1970: 200)
+        )
+        try await database.saveKnowledgeClip(older)
+        try await database.saveKnowledgeClip(newer)
+
+        let clips = try await database.loadKnowledgeClips()
+        #expect(clips.map(\.id) == [newer.id, older.id])
+        #expect(older.matches(query: "风从草原"))
+        #expect(older.matches(query: "第一章"))
+        #expect(newer.matches(query: "TRANSLATION"))
+        #expect(newer.matches(query: "译文原文"))
+        #expect(!older.matches(query: "不存在"))
+
+        var updated = older
+        updated.content = "更新后的摘录"
+        updated.createdAt = Date(timeIntervalSince1970: 300)
+        try await database.saveKnowledgeClip(updated)
+        let afterUpdate = try await database.loadKnowledgeClips()
+        #expect(afterUpdate.count == 2)
+        #expect(afterUpdate.first?.id == older.id)
+        #expect(afterUpdate.first?.content == "更新后的摘录")
+
+        try await database.removeKnowledgeClip(id: newer.id)
+        #expect((try await database.loadKnowledgeClips()).map(\.id) == [older.id])
+        try await database.removeAllKnowledgeClips()
+        #expect(try await database.loadKnowledgeClips().isEmpty)
+    }
+
     @Test func retiresNextEvenWhenItsSettingsOrImportedIdentifierChanged() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -60,7 +60,8 @@ struct ReaderHighlightColors: View {
 
 enum ReaderSelectionAction {
     case color(BookmarkHighlightColor), delete, copy, note, purify, speak, search, dictionary, quote
-    case rewrite, continueWriting, customPrompt
+    case understand, analyze, challenge, translate
+    case rewrite, continueWriting, customPrompt, saveToKnowledge
 }
 
 struct ReaderSelectionToolbar: View {
@@ -94,8 +95,16 @@ struct ReaderSelectionToolbar: View {
                 }
                 ReadingTheme.separator.frame(height: 1).padding(.horizontal, 6)
                 HStack(spacing: 0) {
+                    action("理解", "lightbulb", .understand)
+                    action("分析", "chart.bar", .analyze)
+                    action("质疑", "questionmark.circle", .challenge)
+                    action("翻译", "character.bubble", .translate)
+                }
+                ReadingTheme.separator.frame(height: 1).padding(.horizontal, 6)
+                HStack(spacing: 0) {
                     action("改写", "wand.and.stars", .rewrite)
                     action("补写", "plus.message", .continueWriting)
+                    action("存知识库", "books.vertical", .saveToKnowledge)
                     action("自定义提示词", "text.bubble", .customPrompt)
                 }
             }
@@ -118,7 +127,7 @@ struct ReaderSelectionToolbar: View {
         let safe = proxy.safeAreaInsets
         let left = safe.leading + 8, top = safe.top + 6
         let right = proxy.size.width - safe.trailing - 8, bottom = proxy.size.height - safe.bottom - 6
-        let width = max(0, min(350, right - left)), height: CGFloat = 142
+        let width = max(0, min(350, right - left)), height: CGFloat = 187
         let x = max(left, min(right - width, anchor.midX - width / 2))
         // Leave space around the handle dots. A full-height selection has room between them.
         let above = anchor.minY - height - 18, below = anchor.maxY + 18

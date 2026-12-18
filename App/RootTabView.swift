@@ -1808,6 +1808,7 @@ private struct SettingsView: View {
             .accessibilityIdentifier("profile.appearance")
             settingLink("在线朗读", icon: "waveform") { HttpTTSManagementView() }
             settingLink("书签", icon: "bookmark") { AllBookmarksView() }
+            settingLink("知识库", icon: "books.vertical") { KnowledgeLibraryView() }
             settingLink("阅读记录", icon: "clock", showsSeparator: false) {
                 ReadingHistoryView()
             }
