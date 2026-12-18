@@ -186,6 +186,10 @@ struct SourceBatchTestView: View {
         }
     }
 
+    private var resultGroups: [SourceBatchTestModel.ResultGroup] {
+        model.resultGroups(for: visibleEntries.map(\.id))
+    }
+
     var body: some View {
         List {
             Section {
@@ -196,7 +200,7 @@ struct SourceBatchTestView: View {
                 Toggle("只看失败", isOn: $onlyShowsFailed)
                 Button("选择书源并深测") { showsDeepCheck = true }.disabled(model.isTesting)
             } footer: {
-                Text("优先使用书源自带的测试词。未命中不会勾选清理；深测可继续检查详情、目录和正文。")
+                Text("优先使用书源自带的测试词。失败会自动勾选；测试结束后可按结果分组勾选一批书源统一清理。深测可继续检查详情、目录和正文。")
             }
 
             if model.totalCount > 0 || model.skippedCount > 0 {
@@ -209,10 +213,26 @@ struct SourceBatchTestView: View {
                             ? "已完成 \(model.completedCount)/\(model.totalCount) · 跳过 \(model.skippedCount)"
                             : "已完成 \(model.completedCount)/\(model.totalCount)")
                         Spacer()
-                        Text("失败 \(model.failedCount) · 已选 \(model.selectedFailedIDs.count)")
+                        Text("失败 \(model.failedCount) · 已选 \(model.selectedSourceIDs.count)")
                             .foregroundStyle(model.failedCount == 0 ? Color.secondary : Color.red)
                     }
                     .font(.subheadline.monospacedDigit())
+                }
+            }
+
+            if !model.isTesting, !resultGroups.isEmpty {
+                Section {
+                    ForEach(resultGroups) { group in
+                        SourceBatchResultGroupRow(
+                            group: group,
+                            isSelected: group.sourceIDs.allSatisfy { model.selectedSourceIDs.contains($0) },
+                            onToggle: { model.toggleSelection(for: group) }
+                        )
+                    }
+                } header: {
+                    Text("按结果选择")
+                } footer: {
+                    Text("点「全选」可一次勾选同一测试结果的书源，再在底部统一停用或删除。")
                 }
             }
 
@@ -222,7 +242,8 @@ struct SourceBatchTestView: View {
                         id: entry.id,
                         name: entry.name,
                         status: model.statuses[entry.id] ?? (entry.hasSearchURL ? .waiting : .skipped("无搜索规则")),
-                        selected: model.selectedFailedIDs.contains(entry.id),
+                        selected: model.selectedSourceIDs.contains(entry.id),
+                        selectionEnabled: !model.isTesting,
                         onToggle: { model.toggleSelection(entry.id) }
                     )
                     .equatable()
@@ -251,9 +272,11 @@ struct SourceBatchTestView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if !model.isTesting, !model.selectedFailedIDs.isEmpty {
+            if !model.isTesting, !model.selectedSourceIDs.isEmpty {
                 HStack {
                     Button("停用所选", systemImage: "pause.circle") { cleanupAction = .disable }
+                    Spacer()
+                    Button("清空", systemImage: "xmark.circle") { model.clearSelection() }
                     Spacer()
                     Button("删除所选", systemImage: "trash", role: .destructive) { cleanupAction = .delete }
                 }
@@ -264,14 +287,14 @@ struct SourceBatchTestView: View {
         }
         .alert(item: $cleanupAction) { action in
             Alert(
-                title: Text(action == .delete ? "删除失败书源？" : "停用失败书源？"),
-                message: Text("将处理已勾选的 \(model.selectedFailedIDs.count) 个书源。搜索不到当前关键词不一定代表书源永久失效。"),
+                title: Text(action == .delete ? "删除所选书源？" : "停用所选书源？"),
+                message: Text("将处理已勾选的 \(model.selectedSourceIDs.count) 个书源。删除后不可恢复；请确认所选书源的测试结果符合预期。"),
                 primaryButton: .destructive(Text(action == .delete ? "删除" : "停用")) {
-                    let ids = model.selectedFailedIDs
+                    let ids = model.selectedSourceIDs
                     Task {
                         if action == .delete { await library.remove(sourceIDs: ids) }
                         else { await library.setEnabled(false, for: ids) }
-                        model.clearSelectedFailedIDs()
+                        model.clearSelection()
                     }
                 },
                 secondaryButton: .cancel()
@@ -285,10 +308,12 @@ private struct SourceBatchTestRow: View, Equatable {
     let name: String
     let status: SourceBatchTestModel.Status
     let selected: Bool
+    let selectionEnabled: Bool
     let onToggle: () -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.name == rhs.name && lhs.status == rhs.status && lhs.selected == rhs.selected
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.status == rhs.status
+            && lhs.selected == rhs.selected && lhs.selectionEnabled == rhs.selectionEnabled
     }
 
     var body: some View {
@@ -301,12 +326,13 @@ private struct SourceBatchTestRow: View, Equatable {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
-            if case .failed = status {
+            if status.isSelectableResult {
                 Button(action: onToggle) {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
                 }
                 .buttonStyle(.plain)
+                .disabled(!selectionEnabled)
             }
         }
     }
@@ -335,6 +361,52 @@ private struct SourceBatchTestRow: View, Equatable {
 
     private var color: Color {
         switch status {
+        case .waiting, .skipped, .noMatch: .secondary
+        case .testing: ReadingTheme.accent
+        case .passed: .green
+        case .failed: .red
+        }
+    }
+}
+
+private struct SourceBatchResultGroupRow: View {
+    let group: SourceBatchTestModel.ResultGroup
+    let isSelected: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(group.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(2)
+                Text("\(group.count) 个书源")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(isSelected ? "取消" : "全选", action: onToggle)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+    }
+
+    private var icon: String {
+        switch group.status {
+        case .waiting: "clock"
+        case .testing: "arrow.triangle.2.circlepath"
+        case .noMatch: "magnifyingglass"
+        case .passed: "checkmark.circle.fill"
+        case .failed: "xmark.circle.fill"
+        case .skipped: "minus.circle"
+        }
+    }
+
+    private var color: Color {
+        switch group.status {
         case .waiting, .skipped, .noMatch: .secondary
         case .testing: ReadingTheme.accent
         case .passed: .green

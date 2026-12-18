@@ -746,6 +746,22 @@ final class SourceBatchTestModel: ObservableObject {
         case noMatch(String)
         case failed(String)
         case skipped(String)
+
+        var isSelectableResult: Bool {
+            switch self {
+            case .waiting, .testing: false
+            case .passed, .noMatch, .failed, .skipped: true
+            }
+        }
+    }
+
+    struct ResultGroup: Identifiable, Equatable, Sendable {
+        let id: String
+        let title: String
+        let status: Status
+        let sourceIDs: [String]
+
+        var count: Int { sourceIDs.count }
     }
 
     struct Snapshot: Equatable, Sendable {
@@ -755,7 +771,7 @@ final class SourceBatchTestModel: ObservableObject {
         var failedCount = 0
         var skippedCount = 0
         var isTesting = false
-        var selectedFailedIDs = Set<String>()
+        var selectedSourceIDs = Set<String>()
     }
 
     static let defaultPublishInterval: TimeInterval = 0.2
@@ -772,7 +788,11 @@ final class SourceBatchTestModel: ObservableObject {
     var failedCount: Int { snapshot.failedCount }
     var skippedCount: Int { snapshot.skippedCount }
     var isTesting: Bool { snapshot.isTesting }
-    var selectedFailedIDs: Set<String> { snapshot.selectedFailedIDs }
+    var selectedSourceIDs: Set<String> { snapshot.selectedSourceIDs }
+
+    var resultGroups: [ResultGroup] {
+        resultGroups(for: snapshot.statuses.keys)
+    }
 
     private let service: BookSearchService
     private let publishInterval: TimeInterval
@@ -835,7 +855,7 @@ final class SourceBatchTestModel: ObservableObject {
             failedCount: 0,
             skippedCount: skipped,
             isTesting: !testable.isEmpty,
-            selectedFailedIDs: []
+            selectedSourceIDs: []
         )
         publishNow()
 
@@ -873,7 +893,7 @@ final class SourceBatchTestModel: ObservableObject {
                     let clamped = message.count > 240 ? String(message.prefix(240)) + "…" : message
                     working.statuses[outcome.sourceID] = .failed(clamped)
                     working.failedCount += 1
-                    working.selectedFailedIDs.insert(outcome.sourceID)
+                    working.selectedSourceIDs.insert(outcome.sourceID)
                 } else if outcome.books.isEmpty {
                     working.statuses[outcome.sourceID] = .noMatch(testWords[outcome.sourceID] ?? keyword)
                 } else {
@@ -908,16 +928,75 @@ final class SourceBatchTestModel: ObservableObject {
     }
 
     func toggleSelection(_ sourceID: String) {
-        if !working.selectedFailedIDs.insert(sourceID).inserted {
-            working.selectedFailedIDs.remove(sourceID)
+        guard working.statuses[sourceID]?.isSelectableResult == true else { return }
+        if !working.selectedSourceIDs.insert(sourceID).inserted {
+            working.selectedSourceIDs.remove(sourceID)
         }
         publishNow()
     }
 
-    func clearSelectedFailedIDs() {
-        guard !working.selectedFailedIDs.isEmpty else { return }
-        working.selectedFailedIDs.removeAll()
+    func toggleSelection(for group: ResultGroup) {
+        let ids = group.sourceIDs.filter { working.statuses[$0]?.isSelectableResult == true }
+        guard !ids.isEmpty else { return }
+        if ids.allSatisfy({ working.selectedSourceIDs.contains($0) }) {
+            working.selectedSourceIDs.subtract(ids)
+        } else {
+            working.selectedSourceIDs.formUnion(ids)
+        }
         publishNow()
+    }
+
+    func clearSelection() {
+        guard !working.selectedSourceIDs.isEmpty else { return }
+        working.selectedSourceIDs.removeAll()
+        publishNow()
+    }
+
+    func resultGroups(for sourceIDs: some Sequence<String>) -> [ResultGroup] {
+        var buckets: [String: (title: String, status: Status, ids: [String])] = [:]
+        var seen = Set<String>()
+        for id in sourceIDs where seen.insert(id).inserted {
+            guard let status = snapshot.statuses[id], status.isSelectableResult else { continue }
+            let key: String
+            let title: String
+            switch status {
+            case .passed:
+                key = "passed"
+                title = "通过"
+            case .noMatch:
+                key = "no-match"
+                title = "未命中"
+            case .failed(let message):
+                key = "failed:\(message)"
+                title = "失败：\(message)"
+            case .skipped(let reason):
+                key = "skipped:\(reason)"
+                title = "跳过：\(reason)"
+            case .waiting, .testing:
+                continue
+            }
+            buckets[key, default: (title, status, [])].ids.append(id)
+        }
+        return buckets.map { key, bucket in
+            ResultGroup(id: key, title: bucket.title, status: bucket.status, sourceIDs: bucket.ids)
+        }
+        .sorted { lhs, rhs in
+            let leftRank = Self.resultSortRank(lhs.status)
+            let rightRank = Self.resultSortRank(rhs.status)
+            if leftRank != rightRank { return leftRank < rightRank }
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+    }
+
+    private static func resultSortRank(_ status: Status) -> Int {
+        switch status {
+        case .failed: 0
+        case .noMatch: 1
+        case .skipped: 2
+        case .passed: 3
+        case .waiting, .testing: 4
+        }
     }
 
     func waitUntilFinished() async {

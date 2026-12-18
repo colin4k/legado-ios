@@ -134,8 +134,8 @@ struct SourceCatalogIndexTests {
         #expect(model.statuses[sources[1].id] == .noMatch("限定书名"))
         #expect(misses == 299)
         #expect(passed + misses + model.failedCount == 570)
-        #expect(model.selectedFailedIDs == [sources[3].id])
-        #expect(model.selectedFailedIDs.count == model.failedCount)
+        #expect(model.selectedSourceIDs == [sources[3].id])
+        #expect(model.selectedSourceIDs.count == model.failedCount)
         #expect(publishCount < 100)
     }
 
@@ -157,6 +157,79 @@ struct SourceCatalogIndexTests {
         #expect(message.count <= 241)
         #expect(message.hasSuffix("…"))
     }
+
+    @Test func batchTestGroupsSourcesBySameResultAndSelectsWholeGroup() async throws {
+        func makeSource(
+            _ url: String,
+            _ name: String,
+            search: Bool = true,
+            checkKeyword: String? = nil
+        ) -> BookSource {
+            var source = BookSource(bookSourceUrl: url, bookSourceName: name)
+            if search {
+                source.searchUrl = "/search?q={{key}}"
+                source.ruleSearch = .init(
+                    bookList: "$.books",
+                    name: "$.name",
+                    author: "$.author",
+                    bookUrl: "$.url"
+                )
+                source.ruleSearch?.checkKeyWord = checkKeyword
+            }
+            return source
+        }
+
+        let passing1 = makeSource("https://pass-1.example.org", "通过 1")
+        let passing2 = makeSource("https://pass-2.example.org", "通过 2")
+        let missing1 = makeSource("https://miss-1.example.org", "未命中 1", checkKeyword: "限定书名")
+        let missing2 = makeSource("https://miss-2.example.org", "未命中 2")
+        let failing1 = makeSource("https://fail-1.example.org", "失败 1")
+        let failing2 = makeSource("https://fail-2.example.org", "失败 2")
+        let skipped = makeSource("https://skip.example.org", "无搜索规则", search: false)
+        let sources = [passing1, passing2, missing1, missing2, failing1, failing2, skipped]
+        let model = SourceBatchTestModel(
+            service: BookSearchService(
+                transport: SourceResultGroupingTransport(),
+                networkPolicy: .init(),
+                history: .init()
+            ),
+            publishInterval: 0
+        )
+
+        model.start(sources: sources, keyword: "测试")
+        await model.waitUntilFinished()
+
+        let groups = model.resultGroups
+        #expect(groups.count == 4)
+        let failedGroup = try #require(groups.first {
+            if case .failed = $0.status { return true }
+            return false
+        })
+        let passedGroup = try #require(groups.first {
+            if case .passed = $0.status { return true }
+            return false
+        })
+        let noMatchGroup = try #require(groups.first {
+            if case .noMatch = $0.status { return true }
+            return false
+        })
+        let skippedGroup = try #require(groups.first {
+            if case .skipped = $0.status { return true }
+            return false
+        })
+        #expect(failedGroup.count == 2)
+        #expect(passedGroup.count == 2)
+        #expect(noMatchGroup.count == 2)
+        #expect(skippedGroup.sourceIDs == [skipped.id])
+
+        #expect(model.selectedSourceIDs == Set([failing1.id, failing2.id]))
+        model.toggleSelection(for: passedGroup)
+        #expect(model.selectedSourceIDs == Set([failing1.id, failing2.id, passing1.id, passing2.id]))
+        model.toggleSelection(for: failedGroup)
+        #expect(model.selectedSourceIDs == Set([passing1.id, passing2.id]))
+        model.clearSelection()
+        #expect(model.selectedSourceIDs.isEmpty)
+    }
 }
 
 private actor BatchScaleTestTransport: HTTPTransport {
@@ -171,6 +244,18 @@ private actor BatchScaleTestTransport: HTTPTransport {
             throw URLError(.badURL)
         }
         let payload = number.isMultiple(of: 2) ? okPayload : emptyPayload
+        return .init(data: payload, statusCode: 200, headers: [:], finalURL: request.url!)
+    }
+}
+
+private actor SourceResultGroupingTransport: HTTPTransport {
+    private let okPayload = Data(#"{"books":[{"name":"测试书","author":"作者","url":"/b/1"}]}"#.utf8)
+    private let emptyPayload = Data(#"{"books":[]}"#.utf8)
+
+    func data(for request: URLRequest) async throws -> HTTPResponse {
+        let host = request.url?.host ?? ""
+        if host.contains("fail") { throw URLError(.cannotConnectToHost) }
+        let payload = host.contains("pass") ? okPayload : emptyPayload
         return .init(data: payload, statusCode: 200, headers: [:], finalURL: request.url!)
     }
 }
