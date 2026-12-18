@@ -44,7 +44,7 @@ let package = Package(
                 "RSS/RSSAddBookView.swift", "RSS/RSSSourceDebugView.swift", "RSS/RSSSourceEditorView.swift", "RSS/RSSViews.swift", "RSS/RSSWebReaderView.swift",
                 "Sources/SourceManagementView.swift", "Sources/SourceDebugView.swift", "Sources/SourceLoginView.swift", "Sources/SourceEditorView.swift",
                 "Rules/ReplaceRuleManagementView.swift", "Rules/ReplaceRuleEditorView.swift", "Rules/RuleSubscriptionView.swift", "Rules/ShibbolethViews.swift", "Rules/TxtTocRuleManagementView.swift", "Rules/Editor",
-                "Books/BookDetailView.swift", "Books/BookIntroView.swift", "Books/LocalBookDetailView.swift", "Books/SourceSwitchView.swift", "Books/BookCoverPicker.swift",
+                "Books/BookDetailView.swift", "Books/BookIntroView.swift", "Books/LocalBookDetailView.swift", "Books/SourceSwitchView.swift", "Books/BookCoverPicker.swift", "Books/BookExportView.swift",
                 "Reader/OnDeviceSpeaker.swift", "Reader/ReaderCast.swift", "Reader/ReaderCastSettings.swift", "Reader/ReaderSpeechRecovery.swift",
                 "Reader/ReaderAppearance.swift", "Reader/ReaderSpeechController.swift", "Reader/OfflineSpeechSynthesizer.swift", "Reader/EdgeSpeechSynthesizer.swift", "Reader/ReaderSupport.swift",
                 "Reader/ReaderInlineMedia.swift", "Reader/ReaderVolumeInput.swift", "Reader/ReaderHardwareInput.swift",

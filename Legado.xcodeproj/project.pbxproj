@@ -195,6 +195,8 @@
 		F144CB07FFBDE6112AF837D6 /* LLMSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30602A33BE04A8EB2DDB6895 /* LLMSettingsView.swift */; };
 		B15F00000000000000000001 /* KnowledgeLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15F00000000000000000002 /* KnowledgeLibraryView.swift */; };
 		B15F00000000000000000003 /* KnowledgeClip.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15F00000000000000000004 /* KnowledgeClip.swift */; };
+		B71F00000000000000000001 /* BookExportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B71F00000000000000000002 /* BookExportService.swift */; };
+		B71F00000000000000000003 /* BookExportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B71F00000000000000000004 /* BookExportView.swift */; };
 		F61000000000000000000001 /* ChapterResegmenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62000000000000000000001 /* ChapterResegmenter.swift */; };
 		F61000000000000000000002 /* RSSVariableStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62000000000000000000002 /* RSSVariableStore.swift */; };
 		F91000000000000000000001 /* RuleSubscriptionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F92000000000000000000001 /* RuleSubscriptionModel.swift */; };
@@ -226,6 +228,8 @@
 		30602A33BE04A8EB2DDB6895 /* LLMSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LLMSettingsView.swift; sourceTree = "<group>"; };
 		B15F00000000000000000002 /* KnowledgeLibraryView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KnowledgeLibraryView.swift; sourceTree = "<group>"; };
 		B15F00000000000000000004 /* KnowledgeClip.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KnowledgeClip.swift; sourceTree = "<group>"; };
+		B71F00000000000000000002 /* BookExportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookExportService.swift; sourceTree = "<group>"; };
+		B71F00000000000000000004 /* BookExportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookExportView.swift; sourceTree = "<group>"; };
 		393900000000000000000002 /* HttpTTSImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HttpTTSImporter.swift; sourceTree = "<group>"; };
 		3B0934C0F9B51BE778994ECF /* OfflineEditions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineEditions.swift; sourceTree = "<group>"; };
 		62F62971CF3A0E67C5EC0F9D /* LibraryPassageSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryPassageSearch.swift; sourceTree = "<group>"; };
@@ -507,6 +511,7 @@
 				A20000000000000000000008 /* BookDetailView.swift */,
 				A20000000000000000000015 /* SourceSwitchView.swift */,
 				B30B02000000000000000001 /* BookCoverPicker.swift */,
+				B71F00000000000000000004 /* BookExportView.swift */,
 				A62000000000000000000003 /* BookIntroView.swift */,
 				A2000000000000000000000F /* LocalBookDetailView.swift */,
 			);
@@ -727,6 +732,7 @@
 				C01700000000000000000001 /* ChapterImages.swift */,
 				F62000000000000000000001 /* ChapterResegmenter.swift */,
 				C2000000000000000000001C /* ChapterContentCache.swift */,
+				B71F00000000000000000002 /* BookExportService.swift */,
 				3B0934C0F9B51BE778994ECF /* OfflineEditions.swift */,
 				C2000000000000000000001E /* BookUpdateCoordinator.swift */,
 				C2000000000000000000001F /* BookSourceSwitchService.swift */,
@@ -1121,6 +1127,7 @@
 				A10000000000000000000013 /* CacheManagementView.swift in Sources */,
 				A10000000000000000000014 /* SourceSwitchView.swift in Sources */,
 				B30B01000000000000000001 /* BookCoverPicker.swift in Sources */,
+				B71F00000000000000000003 /* BookExportView.swift in Sources */,
 				A61000000000000000000003 /* BookIntroView.swift in Sources */,
 				A10000000000000000000015 /* RSSLibraryModel.swift in Sources */,
 				A10000000000000000000016 /* RSSViews.swift in Sources */,
@@ -1177,6 +1184,7 @@
 				C1000000000000000000001A /* ReplaceRuleRepository.swift in Sources */,
 				C1000000000000000000001B /* ReadingActivityRepository.swift in Sources */,
 				C1000000000000000000001C /* ChapterContentCache.swift in Sources */,
+				B71F00000000000000000001 /* BookExportService.swift in Sources */,
 				B80B56753C8ADF5680A5528E /* OfflineEditions.swift in Sources */,
 				C1000000000000000000001D /* BookChapterRepository.swift in Sources */,
 				C1000000000000000000001E /* BookUpdateCoordinator.swift in Sources */,

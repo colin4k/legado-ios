@@ -84,6 +84,7 @@ struct ReaderView: View {
     @State private var illustrationChapter: BookChapter?
     @State private var isAutoReading = false
     @State private var showsReaderMenu = false
+    @State private var showsBookExport = false
     @State private var followsSystemBrightness = true
     @State private var readerBrightness = 0.5
     @State private var brightnessBeforeReading = 0.5
@@ -410,6 +411,9 @@ struct ReaderView: View {
             .sheet(item: $sourceSwitchBook) { currentBook in
                 readerSourceSwitchSheet(for: currentBook)
             }
+            .sheet(isPresented: $showsBookExport) {
+                BookExportView(book: book, source: model.onlineSource, initialChapters: model.chapters)
+            }
             .readerStageBoundary()
             .alert("移除本页的 \(bookmarksToRemove?.count ?? 0) 个书签？", isPresented: Binding(
                 get: { bookmarksToRemove != nil },
@@ -422,7 +426,7 @@ struct ReaderView: View {
                 get: {
                     speech.errorMessage != nil && activeSheet == nil && selectionSheet == nil && !showsTableOfContents &&
                         chapterCommentsTarget == nil && illustrationChapter == nil && sourceSwitchBook == nil &&
-                        bookmarksToRemove == nil
+                        bookmarksToRemove == nil && !showsBookExport
                 },
                 set: { if !$0 { speech.clearError() } }
             ), presenting: speech.errorMessage) { _ in
@@ -492,7 +496,7 @@ struct ReaderView: View {
         readerSessionActive && scenePhase == .active && !pausesAutoReading && !waitingForChapter &&
             sourceSwitchBook == nil && !interaction.isPresenting && pendingSheetTransition == nil &&
             bookmarksToRemove == nil && readerSettingSaveError == nil && speech.errorMessage == nil &&
-            !showsBackgroundPicker && !isInstallingFont
+            !showsBackgroundPicker && !isInstallingFont && !showsBookExport
     }
 
     @ViewBuilder private var readerHardwareOverlay: some View {
@@ -1704,6 +1708,7 @@ struct ReaderView: View {
             || selectionSheet != nil
             || chapterCommentsTarget != nil
             || illustrationChapter != nil
+            || showsBookExport
     }
 
 
@@ -1925,6 +1930,11 @@ struct ReaderView: View {
                 .disabled(model.isLoading)
                 .accessibilityIdentifier("reader.reloadChapter")
             }
+            Button("导出书籍", systemImage: "square.and.arrow.up") {
+                showsReaderMenu = false
+                showsBookExport = true
+            }
+            .accessibilityIdentifier("reader.exportBook")
             if isLocalEPUB {
                 Button(EPUBReadingMode.original.title, systemImage: "book") {
                     showsReaderMenu = false

@@ -693,6 +693,7 @@ private struct BookshelfBookLink: View {
     let open: () -> Void
     @State private var showsGroupSelector = false
     @State private var showsCoverPicker = false
+    @State private var showsBookExport = false
 
     private var source: BookSource? { sources.source(id: book.origin) }
 
@@ -711,6 +712,8 @@ private struct BookshelfBookLink: View {
             }
             Button("书籍备注", systemImage: "note.text") { editingRemark = book }
                 .accessibilityIdentifier("bookshelf.editRemark")
+            Button("导出书籍", systemImage: "square.and.arrow.up") { showsBookExport = true }
+                .accessibilityIdentifier("bookshelf.exportBook")
             Button("更换封面", systemImage: "photo") { showsCoverPicker = true }
             Button("移至分组", systemImage: "rectangle.3.group") { showsGroupSelector = true }
             Button("移出书架", systemImage: "trash", role: .destructive) {
@@ -722,6 +725,9 @@ private struct BookshelfBookLink: View {
         }
         .sheet(isPresented: $showsGroupSelector) {
             BookGroupSelectView(book: book).environmentObject(library)
+        }
+        .sheet(isPresented: $showsBookExport) {
+            BookExportView(book: book, source: source, initialChapters: [])
         }
     }
 }
