@@ -105,6 +105,119 @@ final class ReaderFontStoreTests: XCTestCase {
         XCTAssertNil(ReaderFontStore.font(at: ReaderFontStore.systemFontToken(for: "NoSuchFont-Regular"),
                                           size: 20, weight: 0))
     }
+
+    private func sampleFontFixture() throws -> Data {
+        let bundle = try XCTUnwrap(Bundle.main.url(forResource: "Readium_ReadiumNavigator", withExtension: "bundle"))
+        let assets = bundle.appendingPathComponent("Assets/Static")
+        return try Data(contentsOf: assets.appendingPathComponent("readium-css/fonts/iAWriterDuospace-Regular.ttf"))
+    }
+
+    func testOnlineFontCatalogUsesPinnedPublicHTTPSDownloads() {
+        let fonts = ReaderOnlineFont.all
+        XCTAssertEqual(fonts.map(\.name), ["思源宋体", "霞鹜文楷 GB", "思源黑体"])
+        XCTAssertEqual(fonts.map(\.styleName), ["正文", "楷体", "现代阅读"])
+        XCTAssertEqual(Set(fonts.map(\.id)).count, fonts.count)
+        XCTAssertEqual(Set(fonts.map(\.fileName)).count, fonts.count)
+
+        for font in fonts {
+            XCTAssertFalse(font.downloadURLs.isEmpty)
+            XCTAssertTrue(font.downloadURLs.allSatisfy { $0.scheme == "https" })
+            XCTAssertTrue(font.downloadURLs.allSatisfy {
+                $0.absoluteString.contains("2.003R") ||
+                    $0.absoluteString.contains("2.005R") ||
+                    $0.absoluteString.contains("v1.530")
+            })
+            XCTAssertTrue(font.fileName.hasSuffix(".otf") || font.fileName.hasSuffix(".ttf"))
+            XCTAssertGreaterThan(font.byteCount, 1_000_000)
+        }
+        XCTAssertEqual(ReaderFontStore.displayName(for: ReaderOnlineFont.sourceHanSerif.fileName), "思源宋体")
+        XCTAssertEqual(ReaderFontStore.displayName(for: ReaderOnlineFont.lxgwWenkaiGB.fileName), "霞鹜文楷 GB")
+        XCTAssertEqual(ReaderFontStore.displayName(for: ReaderOnlineFont.sourceHanSans.fileName), "思源黑体")
+    }
+
+    func testOnlineFontDownloadFallsBackToNextSourceAndInstalls() async throws {
+        let data = try sampleFontFixture()
+        let fileName = "Reader-OnlineFont-\(UUID().uuidString).ttf"
+        let installedFile = ReaderFontStore.directory.appendingPathComponent(fileName)
+        defer { try? FileManager.default.removeItem(at: installedFile) }
+        let firstURL = URL(string: "https://example.com/first.ttf")!
+        let secondURL = URL(string: "https://example.com/second.ttf")!
+        let font = ReaderOnlineFont(
+            id: "test-fallback",
+            name: "测试字体",
+            styleName: "正文",
+            detail: "测试",
+            fileName: fileName,
+            downloadURLs: [firstURL, secondURL],
+            byteCount: data.count
+        )
+
+        let installed = try await ReaderFontStore.download(font) { url in
+            if url == firstURL {
+                let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
+                return (Data(), response)
+            }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (data, response)
+        }
+
+        XCTAssertEqual(installed, fileName)
+        XCTAssertTrue(ReaderFontStore.isDownloaded(font))
+        XCTAssertNotNil(ReaderFontStore.font(at: installed, size: 20, weight: 0))
+    }
+
+    func testOnlineFontDownloadRejectsHTTPErrorIncompleteDataAndInvalidFont() async throws {
+        let fileName = "Reader-OnlineFont-\(UUID().uuidString).ttf"
+        let installedFile = ReaderFontStore.directory.appendingPathComponent(fileName)
+        defer { try? FileManager.default.removeItem(at: installedFile) }
+        let url = URL(string: "https://example.com/font.ttf")!
+
+        func fixture(byteCount: Int) -> ReaderOnlineFont {
+            ReaderOnlineFont(
+                id: "test-failure",
+                name: "测试字体",
+                styleName: "正文",
+                detail: "测试",
+                fileName: fileName,
+                downloadURLs: [url],
+                byteCount: byteCount
+            )
+        }
+
+        do {
+            _ = try await ReaderFontStore.download(fixture(byteCount: 1)) { _ in
+                let response = HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)!
+                return (Data(), response)
+            }
+            XCTFail("HTTP 404 不应成功")
+        } catch {
+            XCTAssertEqual(error as? ReaderFontDownloadError, .httpStatus(404))
+        }
+
+        do {
+            _ = try await ReaderFontStore.download(fixture(byteCount: 999)) { _ in
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data("short".utf8), response)
+            }
+            XCTFail("大小不完整的字体不应成功")
+        } catch {
+            XCTAssertEqual(error as? ReaderFontDownloadError, .incompleteFile)
+        }
+
+        let invalidData = Data("not a font".utf8)
+        do {
+            _ = try await ReaderFontStore.download(fixture(byteCount: invalidData.count)) { _ in
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (invalidData, response)
+            }
+            XCTFail("无效字体文件不应成功")
+        } catch {
+            XCTAssertEqual(error as? ReaderFontError, .invalidFontFile)
+        }
+
+        XCTAssertFalse(ReaderFontStore.isDownloaded(fixture(byteCount: 1)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: installedFile.path))
+    }
 }
 
 @MainActor

@@ -264,6 +264,80 @@ enum ReaderFontError: LocalizedError, Equatable {
     }
 }
 
+enum ReaderFontDownloadError: LocalizedError, Equatable {
+    case httpStatus(Int)
+    case incompleteFile
+    case downloadFailed
+
+    var errorDescription: String? {
+        switch self {
+        case .httpStatus(let statusCode):
+            "字体下载失败（服务器返回 \(statusCode)），请稍后重试。"
+        case .incompleteFile:
+            "字体文件下载不完整，请重试。"
+        case .downloadFailed:
+            "字体下载失败，请检查网络后重试。"
+        }
+    }
+}
+
+/// 按需下载的免费开源阅读字体。下载地址全部固定在发行 tag 上，
+/// 同时保留备用来源，避免依赖浮动分支导致内容变化。
+struct ReaderOnlineFont: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let styleName: String
+    let detail: String
+    let fileName: String
+    let downloadURLs: [URL]
+    let byteCount: Int
+
+    var sizeText: String {
+        ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file)
+    }
+
+    static let sourceHanSerif = ReaderOnlineFont(
+        id: "sourceHanSerif",
+        name: "思源宋体",
+        styleName: "正文",
+        detail: "衬线字形，层次清晰，适合长时间阅读正文。",
+        fileName: "SourceHanSerifCN-Regular.otf",
+        downloadURLs: [
+            URL(string: "https://cdn.jsdelivr.net/gh/adobe-fonts/source-han-serif@2.003R/SubsetOTF/CN/SourceHanSerifCN-Regular.otf")!,
+            URL(string: "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/2.003R/SubsetOTF/CN/SourceHanSerifCN-Regular.otf")!
+        ],
+        byteCount: 11_626_108
+    )
+
+    static let lxgwWenkaiGB = ReaderOnlineFont(
+        id: "lxgwWenkaiGB",
+        name: "霞鹜文楷 GB",
+        styleName: "楷体",
+        detail: "楷体风格，笔画温润，适合散文与小说。",
+        fileName: "LXGWWenKaiGB-Regular.ttf",
+        downloadURLs: [
+            URL(string: "https://raw.githubusercontent.com/lxgw/LxgwWenkaiGB/v1.530/fonts/TTF/LXGWWenKaiGB-Regular.ttf")!,
+            URL(string: "https://github.com/lxgw/LxgwWenkaiGB/releases/download/v1.530/LXGWWenKaiGB-Regular.ttf")!
+        ],
+        byteCount: 26_170_696
+    )
+
+    static let sourceHanSans = ReaderOnlineFont(
+        id: "sourceHanSans",
+        name: "思源黑体",
+        styleName: "现代阅读",
+        detail: "无衬线字形，笔画均匀，适合现代阅读。",
+        fileName: "SourceHanSansSC-Regular.otf",
+        downloadURLs: [
+            URL(string: "https://cdn.jsdelivr.net/gh/adobe-fonts/source-han-sans@2.005R/OTF/SimplifiedChinese/SourceHanSansSC-Regular.otf")!,
+            URL(string: "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/2.005R/OTF/SimplifiedChinese/SourceHanSansSC-Regular.otf")!
+        ],
+        byteCount: 16_529_832
+    )
+
+    static let all: [ReaderOnlineFont] = [.sourceHanSerif, .lxgwWenkaiGB, .sourceHanSans]
+}
+
 enum ReaderFontStore {
     static let systemFontPrefix = "system:"
 
@@ -318,7 +392,11 @@ enum ReaderFontStore {
         if let name = systemFontName(from: path) {
             return UIFont(name: name, size: 16)?.familyName ?? name
         }
-        return URL(fileURLWithPath: path).lastPathComponent
+        let fileName = URL(fileURLWithPath: path).lastPathComponent
+        if let onlineFont = ReaderOnlineFont.all.first(where: { $0.fileName == fileName }) {
+            return onlineFont.name
+        }
+        return fileName
     }
 
     /// Font families available on this device: the built-in system fonts plus
@@ -404,6 +482,49 @@ enum ReaderFontStore {
             return UIFont(descriptor: descriptor, size: size)
         }
         return base
+    }
+}
+
+extension ReaderFontStore {
+    static func isDownloaded(_ font: ReaderOnlineFont) -> Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent(font.fileName).path)
+    }
+
+    /// 依次尝试字体的固定版本地址，校验 HTTP 状态、文件大小和字体结构后
+    /// 安装到应用使用的字体目录，返回保存后的文件名。
+    static func download(
+        _ font: ReaderOnlineFont,
+        dataFetcher: @escaping @Sendable (URL) async throws -> (Data, URLResponse) = { url in
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 120
+            return try await URLSession.shared.data(for: request)
+        }
+    ) async throws -> String {
+        var lastError: Error?
+        for url in font.downloadURLs {
+            try Task.checkCancellation()
+            do {
+                let (data, response) = try await dataFetcher(url)
+                if let httpResponse = response as? HTTPURLResponse,
+                   !(200...299).contains(httpResponse.statusCode) {
+                    throw ReaderFontDownloadError.httpStatus(httpResponse.statusCode)
+                }
+                guard data.count == font.byteCount else {
+                    throw ReaderFontDownloadError.incompleteFile
+                }
+                return try install(data: data, filename: font.fileName)
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                lastError = error
+            }
+        }
+        if let error = lastError as? ReaderFontDownloadError {
+            throw error
+        }
+        if let error = lastError as? ReaderFontError {
+            throw error
+        }
+        throw ReaderFontDownloadError.downloadFailed
     }
 }
 
@@ -496,6 +617,180 @@ struct ReaderSystemFontPickerView: View {
         .accessibilityLabel(family.name)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("reader.systemFont.\(family.postScriptName)")
+    }
+}
+
+struct ReaderOnlineFontPickerView: View {
+    let isEInk: Bool
+    let onSelect: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedFont: ReaderOnlineFont?
+    @State private var downloadedIDs: Set<String>
+    @State private var downloadingFontID: String?
+    @State private var errorMessage: String?
+    @State private var downloadTask: Task<Void, Never>?
+
+    init(selectedPath: String, isEInk: Bool, onSelect: @escaping (String) -> Void) {
+        self.isEInk = isEInk
+        self.onSelect = onSelect
+        let currentFileName = URL(fileURLWithPath: selectedPath).lastPathComponent
+        _selectedFont = State(initialValue: ReaderOnlineFont.all.first { $0.fileName == currentFileName })
+        _downloadedIDs = State(initialValue: Set(ReaderOnlineFont.all.filter(ReaderFontStore.isDownloaded).map(\.id)))
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(ReaderOnlineFont.all) { font in
+                    fontRow(font)
+                }
+            } header: {
+                Text("选择字体")
+            } footer: {
+                Text("以上字体免费开源，采用 SIL Open Font License 1.1。选择字体后点击下方按钮下载，下载完成会自动保存并启用。")
+            }
+
+            if let selectedFont {
+                Section {
+                    downloadRow(selectedFont)
+                } header: {
+                    Text("\(selectedFont.name) · \(selectedFont.styleName)")
+                }
+            }
+        }
+        .listStyle(.plain)
+        .readingScrollContentBackgroundHidden()
+        .background(ReaderChromePalette.sheetBackground(isEInk: isEInk).ignoresSafeArea())
+        .navigationTitle("免费在线字体")
+        .navigationBarTitleDisplayMode(.inline)
+        .readerStyleNavigationBar(isEInk: isEInk)
+        .onDisappear {
+            downloadTask?.cancel()
+        }
+    }
+
+    private func fontRow(_ font: ReaderOnlineFont) -> some View {
+        let selected = selectedFont?.id == font.id
+        let installed = downloadedIDs.contains(font.id)
+        return Button {
+            guard downloadingFontID == nil else { return }
+            selectedFont = font
+            errorMessage = nil
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text(font.name)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.primary)
+                        Text(font.styleName)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(ReaderChromePalette.controlWellColor(isEInk: isEInk), in: Capsule())
+                    }
+                    Text(font.detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                    Text(installed ? "已下载" : "约 \(font.sizeText)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(installed ? ReadingTheme.accent : Color.secondary)
+                }
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(ReadingTheme.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(downloadingFontID != nil)
+        .accessibilityLabel("\(font.name)（\(font.styleName)）")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("reader.onlineFont.\(font.id)")
+    }
+
+    private func downloadRow(_ font: ReaderOnlineFont) -> some View {
+        let installed = downloadedIDs.contains(font.id)
+        let downloading = downloadingFontID == font.id
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                activate(font)
+            } label: {
+                HStack(spacing: 8) {
+                    if downloading {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: installed ? "checkmark.circle" : "arrow.down.circle")
+                    }
+                    Text(buttonTitle(font, installed: installed, downloading: downloading))
+                        .font(.system(size: 14, weight: .semibold))
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 2)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(downloadingFontID != nil)
+            .accessibilityIdentifier("reader.onlineFont.activate")
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            } else if installed {
+                Text("已保存到本机，可随时使用，无需再次下载。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("下载完成后自动保存并启用。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func buttonTitle(_ font: ReaderOnlineFont, installed: Bool, downloading: Bool) -> String {
+        if downloading { return "正在下载并保存…" }
+        if installed { return "启用“\(font.name)”" }
+        return "下载并启用（约 \(font.sizeText)）"
+    }
+
+    private func activate(_ font: ReaderOnlineFont) {
+        guard downloadingFontID == nil else { return }
+        errorMessage = nil
+        if downloadedIDs.contains(font.id) {
+            onSelect(font.fileName)
+            dismiss()
+            return
+        }
+        downloadingFontID = font.id
+        downloadTask?.cancel()
+        downloadTask = Task {
+            do {
+                let installed = try await ReaderFontStore.download(font)
+                guard !Task.isCancelled else { return }
+                downloadedIDs.insert(font.id)
+                downloadingFontID = nil
+                downloadTask = nil
+                onSelect(installed)
+                dismiss()
+            } catch is CancellationError {
+                downloadingFontID = nil
+                downloadTask = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                downloadingFontID = nil
+                downloadTask = nil
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 }
 

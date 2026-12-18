@@ -45,6 +45,13 @@
 - 随阅读组件分发的 OpenDyslexic、iA Writer Duospace、AccessibleDfA 字体保留原始资源，版权及许可说明一并收录在上述许可文件中。
 - iOS 依赖版本和来源由 Xcode 工程内的 `Package.resolved` 锁定；未使用 Readium LCP 或云端解密服务。
 
+## 在线阅读字体（按需下载）
+
+- 以下字体不随安装包分发，由用户在字体设置页按需下载并保存在 App 沙盒内。三者均采用 SIL Open Font License 1.1，版权归原作者所有。
+- [思源宋体](https://github.com/adobe-fonts/source-han-serif/tree/2.003R)（Source Han Serif CN Regular），Adobe，固定版本 `2.003R`，许可见 [LICENSE.txt](https://github.com/adobe-fonts/source-han-serif/blob/2.003R/LICENSE.txt)。
+- [思源黑体](https://github.com/adobe-fonts/source-han-sans/tree/2.005R)（Source Han Sans SC Regular），Adobe，固定版本 `2.005R`，许可见 [LICENSE.txt](https://github.com/adobe-fonts/source-han-sans/blob/2.005R/LICENSE.txt)。
+- [霞鹜文楷 GB](https://github.com/lxgw/LxgwWenkaiGB/tree/v1.530)（LXGW WenKai GB Regular），LXGW，固定版本 `v1.530`，许可见 [OFL.txt](https://github.com/lxgw/LxgwWenkaiGB/blob/v1.530/OFL.txt)。
+
 ## 测试数据与演示内容
 
 测试中的规则样本仅用于兼容验证，不打包为 App 默认书源。具体说明见 [测试样本说明](Tests/LegadoCoreTests/Fixtures/README.md)。演示模式使用虚构书籍元数据和项目内演示文本；发布截图不使用个人书架、登录信息或付费章节。

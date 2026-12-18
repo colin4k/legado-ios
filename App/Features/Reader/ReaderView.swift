@@ -3160,6 +3160,41 @@ struct ReaderView: View {
             .buttonStyle(ReaderTactileButtonStyle())
             .accessibilityLabel("选择系统字体")
 
+            ReaderStyleDivider(isEInk: isEInkChrome)
+            NavigationLink {
+                ReaderOnlineFontPickerView(
+                    selectedPath: fontPath,
+                    isEInk: isEInkChrome
+                ) { selection in
+                    fontPath = selection
+                    fontRevision &+= 1
+                    fontError = nil
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    ReaderStyleIconBadge(systemName: "arrow.down.circle", isEInk: isEInkChrome)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("免费在线字体")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.primary)
+                        Text("思源宋体 · 霞鹜文楷 GB · 思源黑体")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ReaderTactileButtonStyle())
+            .disabled(isInstallingFont)
+            .accessibilityLabel("选择免费在线字体")
+
             if let fontError {
                 ReaderStyleDivider(isEInk: isEInkChrome)
                 Text(fontError)
